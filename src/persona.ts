@@ -51,7 +51,7 @@ export async function resolvePersona(
   const style = profile.style ?? "bottts-neutral";
   const params = new URLSearchParams({
     seed,
-    ...(profile.scale !== undefined ? { scale: String(profile.scale) } : {}),
+    ...(profile.scale !== undefined ? { scale: String(Math.round(profile.scale * 100)) } : {}),
     ...(colors ? { backgroundColor: normalizeColors(colors) } : {}),
   });
 
