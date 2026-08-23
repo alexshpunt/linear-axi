@@ -19,24 +19,31 @@ export interface ResolvedPersona extends PersonaProfile {
   displayIconUrl: string;
 }
 
-/** Load and resolve the persona configured for the active agent role. */
+/** Resolve a stable session persona for the active Pi subagent. */
 export async function resolvePersona(
   env: NodeJS.ProcessEnv,
   cwd = process.cwd(),
 ): Promise<ResolvedPersona | null> {
   const configuredPath = env.LINEAR_AXI_PERSONA_CONFIG ?? env.LINEAR_PERSONA_CONFIG;
   const configPath = configuredPath ?? join(cwd, ".pi", "linear-axi", "personas.json");
-  if (!configuredPath && !(await fileExists(configPath))) return null;
-
-  const config = await readPersonaConfig(configPath);
-  const role = env.LINEAR_AXI_ROLE ?? env.PI_AGENT_ROLE ?? env.PI_SUBAGENT_AGENT;
-  if (!role) throw new Error("LINEAR persona configuration requires an active agent role");
-
-  const profile = config.roles?.[role];
-  if (!profile) throw new Error(`No Linear persona is configured for role: ${role}`);
-  if (!profile.displayName?.trim())
-    throw new Error(`Linear persona for role ${role} has no display name`);
-  if (!profile.agentId?.trim()) throw new Error(`Linear persona for role ${role} has no agent ID`);
+  if (
+    !configuredPath &&
+    !(await fileExists(configPath)) &&
+    !env.PI_SESSION_ID?.trim() &&
+    !env.PI_MESH_ALIAS?.trim()
+  )
+    return null;
+  const config =
+    configuredPath || (await fileExists(configPath))
+      ? await readPersonaConfig(configPath)
+      : { roles: {} };
+  const role = activeAgent(env);
+  const profile = config.roles?.[role] ?? {
+    agentId: role,
+    displayName: displayNameForAgent(role),
+    style: "bottts-neutral",
+  };
+  const displayName = displayNameForAgent(role);
 
   const team = env.LINEAR_AXI_TEAM ?? env.LINEAR_TEAM;
   const colors =
@@ -44,8 +51,9 @@ export async function resolvePersona(
       ? profile.teamColors[team]
       : profile.backgroundColor;
   const meshAlias = await resolveMeshAlias(env, cwd);
-  const seedIdentity = meshAlias ?? profile.agentId;
-  const seed = personaSeed(role, profile.agentId, profile.displayName, seedIdentity);
+  const sessionId = env.PI_SESSION_ID?.trim();
+  const seedIdentity = sessionId ?? meshAlias ?? role;
+  const seed = personaSeed(seedIdentity);
   const style = profile.style ?? "bottts-neutral";
   const params = new URLSearchParams({
     seed,
@@ -54,6 +62,7 @@ export async function resolvePersona(
 
   return {
     ...profile,
+    displayName,
     role,
     seed,
     displayIconUrl: `https://api.dicebear.com/9.x/${encodeURIComponent(style)}/png?${params}`,
@@ -61,13 +70,20 @@ export async function resolvePersona(
 }
 
 /** Build the stable identity seed used by a persona avatar. */
-export function personaSeed(
-  role: string,
-  agentId: string,
-  displayName: string,
-  seedIdentity = agentId,
-): string {
-  return `${role}:${seedIdentity}:${displayName}`;
+export function personaSeed(sessionIdentity: string): string {
+  return `pi-session:${sessionIdentity}`;
+}
+
+function activeAgent(env: NodeJS.ProcessEnv): string {
+  return (
+    [env.LINEAR_AXI_ROLE, env.PI_AGENT_ROLE, env.PI_SUBAGENT_AGENT]
+      .find((value) => value?.trim())
+      ?.trim() ?? "pi"
+  );
+}
+
+function displayNameForAgent(agent: string): string {
+  return agent.length > 0 ? agent[0].toLocaleUpperCase() + agent.slice(1) : "Pi";
 }
 
 async function readPersonaConfig(path: string): Promise<PersonaConfig> {

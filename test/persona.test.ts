@@ -5,14 +5,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { personaSeed, resolvePersona } from "../src/persona.ts";
 
-test("persona seed stays stable across issues and encodes the configured identity", () => {
-  assert.equal(
-    personaSeed("developer", "dev-03", "Developer · Atlas"),
-    "developer:dev-03:Developer · Atlas",
-  );
+test("persona seed stays stable for one Pi session", () => {
+  assert.equal(personaSeed("session-123"), "pi-session:session-123");
 });
 
-test("persona resolution uses project config and team color without changing the seed", async () => {
+test("persona resolution uses the subagent name and Pi session ID", async () => {
   const dir = await mkdtemp(join(tmpdir(), "linear-axi-persona-"));
   const path = join(dir, "personas.json");
   await writeFile(
@@ -30,48 +27,41 @@ test("persona resolution uses project config and team color without changing the
     }),
   );
 
-  const persona = await resolvePersona({
-    LINEAR_AXI_PERSONA_CONFIG: path,
-    PI_SUBAGENT_AGENT: "developer",
-    LINEAR_AXI_TEAM: "ide",
-  });
-
-  assert.equal(persona?.seed, "developer:dev-03:Developer · Atlas");
-  assert.equal(persona?.displayName, "Developer · Atlas");
-  assert.match(persona?.displayIconUrl ?? "", /api\.dicebear\.com\/9\.x\/bottts\/png/);
-  assert.match(persona?.displayIconUrl ?? "", /backgroundColor=6ca6ff/);
-});
-
-test("persona seed uses the Mesh alias when one is provided", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "linear-axi-persona-"));
-  const path = join(dir, "personas.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      roles: { developer: { agentId: "dev-03", displayName: "Developer · Atlas" } },
-    }),
-  );
-
   const persona = await resolvePersona(
     {
       LINEAR_AXI_PERSONA_CONFIG: path,
       PI_SUBAGENT_AGENT: "developer",
-      PI_MESH_ALIAS: "agent-e9bdac",
+      PI_SESSION_ID: "session-123",
+      LINEAR_AXI_TEAM: "ide",
     },
     dir,
   );
 
-  assert.equal(persona?.seed, "developer:agent-e9bdac:Developer · Atlas");
+  assert.equal(persona?.seed, "pi-session:session-123");
+  assert.equal(persona?.displayName, "Developer");
+  assert.match(persona?.displayIconUrl ?? "", /api\.dicebear\.com\/9\.x\/bottts\/png/);
+  assert.match(persona?.displayIconUrl ?? "", /backgroundColor=6ca6ff/);
+});
+
+test("persona resolution works without a project registry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "linear-axi-persona-"));
+  const persona = await resolvePersona(
+    { PI_SUBAGENT_AGENT: "scout", PI_SESSION_ID: "session-456" },
+    dir,
+  );
+
+  assert.equal(persona?.role, "scout");
+  assert.equal(persona?.displayName, "Scout");
+  assert.equal(persona?.seed, "pi-session:session-456");
   assert.match(persona?.displayIconUrl ?? "", /bottts-neutral/);
 });
 
-test("persona resolution fails closed for an unknown active role", async () => {
+test("Mesh alias is only a fallback when the Pi session ID is unavailable", async () => {
   const dir = await mkdtemp(join(tmpdir(), "linear-axi-persona-"));
-  const path = join(dir, "personas.json");
-  await writeFile(path, JSON.stringify({ roles: {} }));
-
-  await assert.rejects(
-    () => resolvePersona({ LINEAR_AXI_PERSONA_CONFIG: path, PI_SUBAGENT_AGENT: "qa" }),
-    /No Linear persona is configured for role: qa/,
+  const persona = await resolvePersona(
+    { PI_SUBAGENT_AGENT: "scout", PI_MESH_ALIAS: "agent-e9bdac" },
+    dir,
   );
+
+  assert.equal(persona?.seed, "pi-session:agent-e9bdac");
 });
