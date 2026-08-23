@@ -5,6 +5,8 @@ import { usage } from "./args.ts";
 import { resolveMcpUrl } from "./config.ts";
 import { renderToon } from "./format.ts";
 import { LinearMcpClient } from "./mcp.ts";
+import { LinearAppTokenProvider } from "./app-token.ts";
+import { LinearGraphqlClient } from "./graphql.ts";
 import { authCommand } from "./commands/auth.ts";
 import { commentCommand } from "./commands/comments.ts";
 import { cycleCommand } from "./commands/cycles.ts";
@@ -144,6 +146,10 @@ export async function makeRuntime(context) {
         token: context.env.LINEAR_AXI_MCP_TOKEN ?? context.env.LINEAR_MCP_TOKEN,
         authStorePath: context.env.LINEAR_AXI_AUTH_FILE,
       }),
+    personaClient: new LinearGraphqlClient({
+      endpoint: context.env.LINEAR_AXI_GRAPHQL_URL,
+      tokenProvider: new LinearAppTokenProvider({ env: context.env }),
+    }),
   };
 }
 

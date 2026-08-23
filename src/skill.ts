@@ -32,6 +32,8 @@ linear-axi requires Node.js 24 or newer.
 
 linear-axi uses the configured Linear MCP server. The default remote endpoint uses OAuth; if authorization is required, run \`linear-axi auth login\`. Run \`linear-axi auth logout\` to clear saved OAuth credentials without changing bearer-token environment variables.
 
+When \`LINEAR_AXI_PERSONA_CONFIG\` is set, comments created by the active role use the configured stable persona name and DiceBear avatar. The config is project-owned; the fork only resolves it. Set \`LINEAR_AXI_MCP_TOKEN\` or app credentials (\`LINEAR_AXI_CLIENT_ID\` and \`LINEAR_AXI_CLIENT_SECRET\`) for persona comments. Never print token or credential values.
+
 ## When to use
 
 Use linear-axi whenever a task touches Linear: listing, viewing, creating, or updating issues; browsing or editing projects and documents; creating or listing comments; checking teams, users, labels, cycles, milestones, or statuses; or binding the current repo to a default Linear project.
