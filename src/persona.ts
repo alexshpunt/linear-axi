@@ -43,8 +43,10 @@ export async function resolvePersona(
     team && profile.teamColors?.[team] !== undefined
       ? profile.teamColors[team]
       : profile.backgroundColor;
-  const seed = `${role}:${profile.agentId}:${profile.displayName}`;
-  const style = profile.style ?? "bottts";
+  const meshAlias = await resolveMeshAlias(env, cwd);
+  const seedIdentity = meshAlias ?? profile.agentId;
+  const seed = personaSeed(role, profile.agentId, profile.displayName, seedIdentity);
+  const style = profile.style ?? "bottts-neutral";
   const params = new URLSearchParams({
     seed,
     ...(colors ? { backgroundColor: normalizeColors(colors) } : {}),
@@ -59,8 +61,13 @@ export async function resolvePersona(
 }
 
 /** Build the stable identity seed used by a persona avatar. */
-export function personaSeed(role: string, agentId: string, displayName: string): string {
-  return `${role}:${agentId}:${displayName}`;
+export function personaSeed(
+  role: string,
+  agentId: string,
+  displayName: string,
+  seedIdentity = agentId,
+): string {
+  return `${role}:${seedIdentity}:${displayName}`;
 }
 
 async function readPersonaConfig(path: string): Promise<PersonaConfig> {
@@ -75,6 +82,24 @@ async function readPersonaConfig(path: string): Promise<PersonaConfig> {
     throw new Error(`Invalid Linear persona configuration: ${path}`);
   }
   return value as PersonaConfig;
+}
+
+async function resolveMeshAlias(env: NodeJS.ProcessEnv, cwd: string): Promise<string | null> {
+  const configured = env.PI_MESH_ALIAS;
+  if (configured?.trim()) return configured.trim();
+  const sessionId = env.PI_SESSION_ID;
+  if (!sessionId) return null;
+
+  try {
+    const identity = JSON.parse(
+      await readFile(join(cwd, ".mesh", `identity-${sessionId}.json`), "utf8"),
+    ) as { alias?: unknown };
+    return typeof identity.alias === "string" && identity.alias.trim()
+      ? identity.alias.trim()
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 async function fileExists(path: string): Promise<boolean> {

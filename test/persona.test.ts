@@ -42,6 +42,29 @@ test("persona resolution uses project config and team color without changing the
   assert.match(persona?.displayIconUrl ?? "", /backgroundColor=6ca6ff/);
 });
 
+test("persona seed uses the Mesh alias when one is provided", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "linear-axi-persona-"));
+  const path = join(dir, "personas.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      roles: { developer: { agentId: "dev-03", displayName: "Developer · Atlas" } },
+    }),
+  );
+
+  const persona = await resolvePersona(
+    {
+      LINEAR_AXI_PERSONA_CONFIG: path,
+      PI_SUBAGENT_AGENT: "developer",
+      PI_MESH_ALIAS: "agent-e9bdac",
+    },
+    dir,
+  );
+
+  assert.equal(persona?.seed, "developer:agent-e9bdac:Developer · Atlas");
+  assert.match(persona?.displayIconUrl ?? "", /bottts-neutral/);
+});
+
 test("persona resolution fails closed for an unknown active role", async () => {
   const dir = await mkdtemp(join(tmpdir(), "linear-axi-persona-"));
   const path = join(dir, "personas.json");

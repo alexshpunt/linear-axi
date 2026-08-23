@@ -75,9 +75,13 @@ export function registerLinearExtension(
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       if (signal?.aborted) throw new Error("Linear operation cancelled");
 
+      const sessionId = ctx.sessionManager?.getSessionId?.();
       const runtime = await runtimeFactory({
         cwd: ctx.cwd,
-        env: process.env,
+        env: {
+          ...process.env,
+          ...(sessionId ? { PI_SESSION_ID: sessionId } : {}),
+        },
         stdout: { write: () => true },
       });
 
