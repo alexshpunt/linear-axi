@@ -23,7 +23,6 @@ test("persona resolution uses project config and team color without changing the
           agentId: "dev-03",
           displayName: "Developer · Atlas",
           style: "bottts",
-          scale: 1.25,
           backgroundColor: "77dd77",
           teamColors: { ide: "6ca6ff" },
         },
@@ -41,7 +40,6 @@ test("persona resolution uses project config and team color without changing the
   assert.equal(persona?.displayName, "Developer · Atlas");
   assert.match(persona?.displayIconUrl ?? "", /api\.dicebear\.com\/9\.x\/bottts\/png/);
   assert.match(persona?.displayIconUrl ?? "", /backgroundColor=6ca6ff/);
-  assert.match(persona?.displayIconUrl ?? "", /scale=125/);
 });
 
 test("persona seed uses the Mesh alias when one is provided", async () => {
