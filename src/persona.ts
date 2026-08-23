@@ -5,6 +5,8 @@ export interface PersonaProfile {
   displayName: string;
   agentId: string;
   style?: string;
+  /** Uniform DiceBear scale; 1.25 is the Bottts Neutral Close Up preset. */
+  scale?: number;
   backgroundColor?: string | string[];
   teamColors?: Record<string, string | string[]>;
 }
@@ -49,6 +51,7 @@ export async function resolvePersona(
   const style = profile.style ?? "bottts-neutral";
   const params = new URLSearchParams({
     seed,
+    ...(profile.scale !== undefined ? { scale: String(profile.scale) } : {}),
     ...(colors ? { backgroundColor: normalizeColors(colors) } : {}),
   });
 
