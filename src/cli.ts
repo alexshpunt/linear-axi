@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { AxiError as SdkAxiError, exitCodeForError, runAxiCli } from "axi-sdk-js";
 import { usage } from "./args.ts";
-import { resolveMcpUrl } from "./config.ts";
+import { loadDotEnv, resolveMcpUrl } from "./config.ts";
 import { renderToon } from "./format.ts";
 import { LinearMcpClient } from "./mcp.ts";
 import { LinearAppTokenProvider } from "./app-token.ts";
@@ -132,10 +132,11 @@ export function formatError(error) {
 }
 
 export async function makeRuntime(context) {
-  const url = await resolveMcpUrl(context.env);
+  const env = await loadDotEnv(context.env, context.cwd);
+  const url = await resolveMcpUrl(env);
   return {
     cwd: context.cwd,
-    env: context.env,
+    env,
     binPath: executablePath(),
     mcpUrl: url,
     stdout: context.stdout,
@@ -143,12 +144,12 @@ export async function makeRuntime(context) {
       context.client ??
       new LinearMcpClient({
         url,
-        token: context.env.LINEAR_AXI_MCP_TOKEN ?? context.env.LINEAR_MCP_TOKEN,
-        authStorePath: context.env.LINEAR_AXI_AUTH_FILE,
+        token: env.LINEAR_AXI_MCP_TOKEN ?? env.LINEAR_MCP_TOKEN,
+        authStorePath: env.LINEAR_AXI_AUTH_FILE,
       }),
     personaClient: new LinearGraphqlClient({
-      endpoint: context.env.LINEAR_AXI_GRAPHQL_URL,
-      tokenProvider: new LinearAppTokenProvider({ env: context.env }),
+      endpoint: env.LINEAR_AXI_GRAPHQL_URL,
+      tokenProvider: new LinearAppTokenProvider({ env }),
     }),
   };
 }

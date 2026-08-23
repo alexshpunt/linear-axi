@@ -44,6 +44,7 @@ export class LinearAppTokenProvider {
 
     const body = new URLSearchParams({
       grant_type: "client_credentials",
+      scope: this.env.LINEAR_AXI_TOKEN_SCOPE ?? "read,comments:create",
       client_id: clientId,
       client_secret: clientSecret,
     });
@@ -55,10 +56,18 @@ export class LinearAppTokenProvider {
         body,
       },
     );
+    const payload = (await response.json()) as {
+      access_token?: string;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    };
     if (!response.ok) {
-      throw new Error(`Linear app token request failed (${response.status})`);
+      const detail = payload.error_description ?? payload.error;
+      throw new Error(
+        `Linear app token request failed (${response.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
-    const payload = (await response.json()) as { access_token?: string; expires_in?: number };
     if (!payload.access_token)
       throw new Error("Linear app token response did not include access_token");
 

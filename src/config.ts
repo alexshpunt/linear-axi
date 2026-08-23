@@ -1,8 +1,37 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 const DEFAULT_MCP_URL = "https://mcp.linear.app/mcp";
+
+/** Load project-local dotenv values while preserving explicit process values. */
+export async function loadDotEnv(env: NodeJS.ProcessEnv, cwd: string): Promise<NodeJS.ProcessEnv> {
+  const configuredPath = env.LINEAR_AXI_ENV_FILE;
+  const path = configuredPath
+    ? isAbsolute(configuredPath)
+      ? configuredPath
+      : resolve(cwd, configuredPath)
+    : join(cwd, ".env");
+
+  if (!(await fileExists(path))) {
+    if (configuredPath) throw new Error(`Linear environment file was not found: ${path}`);
+    return { ...env };
+  }
+
+  const values = parseDotEnv(await readFile(path, "utf8"));
+  return { ...values, ...env };
+}
+
+/** Parse simple dotenv assignments without expanding or logging secret values. */
+export function parseDotEnv(text: string): NodeJS.ProcessEnv {
+  const values: NodeJS.ProcessEnv = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match) continue;
+    values[match[1]] = parseDotEnvValue(match[2]);
+  }
+  return values;
+}
 
 export async function resolveMcpUrl(env) {
   if (env.LINEAR_AXI_MCP_URL) {
@@ -41,4 +70,41 @@ export function collapseHome(path) {
   if (path === home) return "~";
   if (path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`;
   return path;
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseDotEnvValue(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('"')) {
+    const end = findClosingQuote(trimmed, '"');
+    if (end !== -1) {
+      return trimmed
+        .slice(1, end)
+        .replace(/\\n/g, "\n")
+        .replace(/\\r/g, "\r")
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, "\\");
+    }
+  }
+  if (trimmed.startsWith("'")) {
+    const end = trimmed.indexOf("'", 1);
+    if (end !== -1) return trimmed.slice(1, end);
+  }
+  return trimmed.replace(/\s+#.*$/, "");
+}
+
+function findClosingQuote(value: string, quote: string): number {
+  for (let index = 1; index < value.length; index++) {
+    if (value[index] !== quote || value[index - 1] === "\\") continue;
+    return index;
+  }
+  return -1;
 }
