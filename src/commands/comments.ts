@@ -11,6 +11,8 @@ import {
 import { compactComment, paginationInfo } from "../lib/linear-format.ts";
 import { asArray, extractData } from "../lib/mcp-tools.ts";
 import { commentCreateHelp, commentListHelp, groupHelp } from "./help.ts";
+import { resolvePersona } from "../persona.ts";
+import type { ResolvedPersona } from "../persona.ts";
 import {
   DEFAULT_LIMIT,
   ensureIssueExists,
@@ -100,8 +102,11 @@ async function createCommentCommand(args, runtime) {
   const toolArgs = await commentToolArgs(parsed, runtime);
   requireValue(toolArgs.issueId, "comments create requires --issue", COMMENT_CREATE_HELP);
   requireValue(toolArgs.body, "--body or --body-file is required", COMMENT_CREATE_HELP);
-  await ensureIssueExists(toolArgs.issueId, runtime);
-  return saveComment(toolArgs, runtime);
+  const issue = await ensureIssueExists(toolArgs.issueId, runtime);
+  const persona = await resolvePersona(runtime.env, runtime.cwd);
+  return persona
+    ? savePersonaComment(toolArgs, issue, persona, runtime)
+    : saveComment(toolArgs, runtime);
 }
 
 async function commentToolArgs(parsed, runtime) {
@@ -137,5 +142,25 @@ async function saveComment(toolArgs, runtime) {
           : {}),
       };
     },
+  });
+}
+
+async function savePersonaComment(toolArgs, issue, persona: ResolvedPersona, runtime) {
+  if (!runtime.personaClient) throw new Error("Linear persona comment client is not configured");
+  const comment = await runtime.personaClient.createComment({
+    issueId: issue?.id ?? toolArgs.issueId,
+    body: toolArgs.body,
+    persona,
+  });
+  const { truncated, ...compact } = compactComment(comment);
+  return renderToon({
+    comment: compact,
+    ...(truncated
+      ? {
+          help: [
+            `Run \`linear-axi comments list --issue ${formatCommandArg(toolArgs.issueId)} --full\` to show complete comment bodies`,
+          ],
+        }
+      : {}),
   });
 }
