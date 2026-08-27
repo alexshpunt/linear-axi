@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { extractLinearMcpUrl, loadDotEnv, parseDotEnv } from "../src/config.ts";
@@ -29,17 +29,32 @@ url = "https://linear.example/mcp"
   assert.equal(extractLinearMcpUrl(text), "https://linear.example/mcp");
 });
 
-test("project dotenv values load from cwd while explicit environment wins", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "linear-axi-dotenv-"));
+test("shared Pi dotenv values load while explicit environment wins", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "linear-axi-cwd-"));
+  const piDir = await mkdtemp(join(tmpdir(), "linear-axi-pi-"));
+  const configDir = join(piDir, "config", "linear-axi");
+  await mkdir(configDir, { recursive: true });
   await writeFile(
-    join(cwd, ".env"),
+    join(configDir, ".env"),
     `LINEAR_AXI_CLIENT_ID=from-file\nLINEAR_AXI_CLIENT_SECRET="quoted-value"\n`,
   );
 
-  const env = await loadDotEnv({ LINEAR_AXI_CLIENT_ID: "from-process" }, cwd);
+  const env = await loadDotEnv(
+    { PI_CODING_AGENT_DIR: piDir, LINEAR_AXI_CLIENT_ID: "from-process" },
+    cwd,
+  );
 
   assert.equal(env.LINEAR_AXI_CLIENT_ID, "from-process");
   assert.equal(env.LINEAR_AXI_CLIENT_SECRET, "quoted-value");
+});
+
+test("configured relative dotenv paths resolve from cwd", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "linear-axi-cwd-"));
+  await writeFile(join(cwd, "linear.env"), "LINEAR_AXI_TEAM=from-override\n");
+
+  const env = await loadDotEnv({ LINEAR_AXI_ENV_FILE: "linear.env" }, cwd);
+
+  assert.equal(env.LINEAR_AXI_TEAM, "from-override");
 });
 
 test("dotenv parser supports export, comments, and escaped quotes", () => {

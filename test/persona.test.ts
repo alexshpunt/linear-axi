@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { personaSeed, resolvePersona } from "../src/persona.ts";
@@ -38,9 +38,40 @@ test("persona resolution uses the subagent name and Pi session ID", async () => 
   );
 
   assert.equal(persona?.seed, "pi-session:session-123");
-  assert.equal(persona?.displayName, "Developer");
+  assert.equal(persona?.displayName, "Developer · Atlas");
   assert.match(persona?.displayIconUrl ?? "", /api\.dicebear\.com\/9\.x\/bottts\/png/);
   assert.match(persona?.displayIconUrl ?? "", /backgroundColor=6ca6ff/);
+});
+
+test("persona resolution uses the shared Pi config by default", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "linear-axi-cwd-"));
+  const piDir = await mkdtemp(join(tmpdir(), "linear-axi-pi-"));
+  const configDir = join(piDir, "config", "linear-axi");
+  await mkdir(configDir, { recursive: true });
+  await writeFile(
+    join(configDir, "personas.json"),
+    JSON.stringify({
+      roles: {
+        "project-manager": {
+          agentId: "project-manager",
+          displayName: "Project Manager · Compass",
+          style: "bottts-neutral",
+        },
+      },
+    }),
+  );
+
+  const persona = await resolvePersona(
+    {
+      PI_CODING_AGENT_DIR: piDir,
+      PI_SUBAGENT_AGENT: "project-manager",
+      PI_SESSION_ID: "session-789",
+    },
+    cwd,
+  );
+
+  assert.equal(persona?.displayName, "Project Manager · Compass");
+  assert.equal(persona?.agentId, "project-manager");
 });
 
 test("persona resolution works without a project registry", async () => {

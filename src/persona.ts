@@ -1,5 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { piAgentDir } from "./config.ts";
 
 export interface PersonaProfile {
   displayName: string;
@@ -25,7 +26,8 @@ export async function resolvePersona(
   cwd = process.cwd(),
 ): Promise<ResolvedPersona | null> {
   const configuredPath = env.LINEAR_AXI_PERSONA_CONFIG ?? env.LINEAR_PERSONA_CONFIG;
-  const configPath = configuredPath ?? join(cwd, ".pi", "linear-axi", "personas.json");
+  const configPath =
+    configuredPath ?? join(piAgentDir(env), "config", "linear-axi", "personas.json");
   if (
     !configuredPath &&
     !(await fileExists(configPath)) &&
@@ -43,7 +45,7 @@ export async function resolvePersona(
     displayName: displayNameForAgent(role),
     style: "bottts-neutral",
   };
-  const displayName = displayNameForAgent(role);
+  const displayName = profile.displayName ?? displayNameForAgent(role);
 
   const team = env.LINEAR_AXI_TEAM ?? env.LINEAR_TEAM;
   const colors =

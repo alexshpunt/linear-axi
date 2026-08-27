@@ -2522,7 +2522,7 @@ async function runMain(args, overrides = {}) {
 function runtime(client) {
   return {
     cwd: client.cwd ?? process.cwd(),
-    env: {},
+    env: { PI_CODING_AGENT_DIR: join(tmpdir(), "linear-axi-test-no-config") },
     binPath: "/tmp/linear-axi",
     mcpUrl: "https://mcp.linear.app/mcp",
     stdout: client.stdout,

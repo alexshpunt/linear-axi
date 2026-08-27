@@ -4,14 +4,14 @@ import { isAbsolute, join, resolve } from "node:path";
 
 const DEFAULT_MCP_URL = "https://mcp.linear.app/mcp";
 
-/** Load project-local dotenv values while preserving explicit process values. */
+/** Load shared Linear values while preserving explicit process values. */
 export async function loadDotEnv(env: NodeJS.ProcessEnv, cwd: string): Promise<NodeJS.ProcessEnv> {
   const configuredPath = env.LINEAR_AXI_ENV_FILE;
   const path = configuredPath
     ? isAbsolute(configuredPath)
       ? configuredPath
       : resolve(cwd, configuredPath)
-    : join(cwd, ".env");
+    : join(piAgentDir(env), "config", "linear-axi", ".env");
 
   if (!(await fileExists(path))) {
     if (configuredPath) throw new Error(`Linear environment file was not found: ${path}`);
@@ -20,6 +20,11 @@ export async function loadDotEnv(env: NodeJS.ProcessEnv, cwd: string): Promise<N
 
   const values = parseDotEnv(await readFile(path, "utf8"));
   return { ...values, ...env };
+}
+
+/** Resolve the Pi agent directory used for shared Linear configuration. */
+export function piAgentDir(env: NodeJS.ProcessEnv): string {
+  return env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 }
 
 /** Parse simple dotenv assignments without expanding or logging secret values. */

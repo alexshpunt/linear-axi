@@ -88,6 +88,8 @@ By default, the CLI reads the Linear MCP URL from `[mcp_servers.linear].url` in 
 
 The default remote Linear MCP endpoint uses OAuth. Run `linear-axi auth login`, open the returned URL, and the CLI will capture the localhost callback and save tokens automatically.
 
+By default, shared app credentials are loaded from `${PI_CODING_AGENT_DIR:-~/.pi/agent}/config/linear-axi/.env`, and shared role personas are loaded from `${PI_CODING_AGENT_DIR:-~/.pi/agent}/config/linear-axi/personas.json`. Explicit process variables win over values in the shared `.env`. Set `LINEAR_AXI_ENV_FILE` or `LINEAR_AXI_PERSONA_CONFIG` to override either path; relative override paths resolve from the current working directory. Never commit or print the shared `.env`.
+
 In a headless environment, run `linear-axi auth login --manual`, open the URL, copy the `code` from the failed localhost redirect, then finish with `linear-axi auth finish --code <code>`. Run `linear-axi auth logout` to remove the saved OAuth state; it is safe to rerun and does not unset bearer-token environment variables. Set `LINEAR_AXI_MCP_URL` to use a different MCP endpoint, or `CODEX_CONFIG` to read the URL from another Codex config file. Set `LINEAR_AXI_MCP_TOKEN` or `LINEAR_MCP_TOKEN` only when your endpoint expects a bearer token. Set `LINEAR_AXI_AUTH_FILE` to store OAuth state somewhere other than `${XDG_CONFIG_HOME:-~/.config}/linear-axi/oauth.json`.
 
 ## Project setup

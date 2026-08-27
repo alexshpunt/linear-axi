@@ -31,7 +31,7 @@ test("comments create routes through the persona client when configured", async 
   });
 
   assert.equal(seen.issueId, "issue-uuid");
-  assert.equal(seen.persona.displayName, "Qa");
+  assert.equal(seen.persona.displayName, "QA · Iris");
   assert.match(seen.persona.displayIconUrl, /api\.dicebear\.com/);
   assert.match(output, /comment:/);
 });
