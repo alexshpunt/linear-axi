@@ -76,6 +76,10 @@ export async function hasTool(runtime: Runtime, name: string) {
 
 export function mutationData(result, help) {
   const data = extractData(result);
+  if (result?.isError) {
+    const message = data?.message ?? data?.text ?? data?.error ?? "Linear MCP mutation failed";
+    throw new AxiError("operational", String(message), help);
+  }
   if (
     data &&
     typeof data === "object" &&

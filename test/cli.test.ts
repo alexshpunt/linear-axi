@@ -1825,6 +1825,58 @@ test("documents view uses get_document and rewrites MCP-native truncation hints"
   assert.doesNotMatch(output, /get_document/);
 });
 
+test("document mutations report JSON MCP errors instead of blank success", async () => {
+  for (const structured of [false, true]) {
+    const error = {
+      error: "invalid_request",
+      message: "content must be shorter than or equal to 250000 characters.",
+      status: 400,
+    };
+    await assert.rejects(
+      () =>
+        run(
+          [
+            "documents",
+            "create",
+            "--title",
+            "Original Request",
+            "--issue",
+            "LPT-414",
+            "--content",
+            "Body",
+          ],
+          runtime({
+            listTools: async () => [{ name: "save_document" }],
+            callTool: async () => ({
+              isError: true,
+              ...(structured
+                ? { structuredContent: error }
+                : { content: [{ type: "text", text: JSON.stringify(error) }] }),
+            }),
+          }),
+        ),
+      /content must be shorter than or equal to 250000 characters/,
+    );
+  }
+});
+
+test("documents list sends the document-specific parent filters", async () => {
+  let seen;
+  await run(
+    ["documents", "list", "--project", "Roadmap", "--team", "ENG"],
+    runtime({
+      listTools: async () => [{ name: "list_documents" }],
+      callTool: async (name, args) => {
+        seen = { name, args };
+        return { structuredContent: { documents: [] } };
+      },
+    }),
+  );
+  assert.deepEqual(seen, {
+    name: "list_documents",
+    args: { limit: 50, projectId: "Roadmap", teamId: "ENG" },
+  });
+});
 test("documents create returns compact mutation output", async () => {
   const output = await run(
     ["documents", "create", "--title", "Spec", "--team", "ENG", "--content", "Body"],

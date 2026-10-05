@@ -73,6 +73,14 @@ export async function aliasListCommand(alias, args, runtime) {
     });
   }
 
+  if (alias === "documents") {
+    for (const field of ["project", "team"]) {
+      if (toolArgs[field] !== undefined) {
+        toolArgs[`${field}Id`] = toolArgs[field];
+        delete toolArgs[field];
+      }
+    }
+  }
   const result = await callAvailableTool(runtime, toolNames, toolArgs);
   const data = extractData(result);
   const dataRows = asArray(data);
