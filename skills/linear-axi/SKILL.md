@@ -14,6 +14,8 @@ linear-axi uses the configured Linear MCP server. The default remote endpoint us
 
 Comments created by the active role use the stable persona name and DiceBear avatar from `${PI_CODING_AGENT_DIR:-~/.pi/agent}/config/linear-axi/personas.json` when it exists. Shared app credentials load from the adjacent ignored `.env`. Explicit process values win. Set `LINEAR_AXI_PERSONA_CONFIG` or `LINEAR_AXI_ENV_FILE` to select another path. Never print token or credential values.
 
+Native app scopes come from explicit `LINEAR_AXI_TOKEN_SCOPE`, then the non-secret `${PI_CODING_AGENT_DIR:-~/.pi/agent}/config/linear-axi/app-scope.json`. `LINEAR_AXI_APP_SCOPE_FILE` overrides its path. Missing config keeps `read,comments:create`; invalid config refuses exchange. Configured bearer tokens still win. A valid cached token is reused until expiry or an explicit operator refresh. Ask before changing scopes: doing so can revoke other app-actor tokens. Never inspect credential/cache files to make this change.
+
 ## When to use
 
 Use linear-axi whenever a task touches Linear: listing, viewing, creating, or updating issues; browsing or editing projects and documents; creating or listing comments; checking teams, users, labels, cycles, milestones, or statuses; or binding the current repo to a default Linear project.

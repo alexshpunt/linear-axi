@@ -92,6 +92,12 @@ By default, shared app credentials are loaded from `${PI_CODING_AGENT_DIR:-~/.pi
 
 In a headless environment, run `linear-axi auth login --manual`, open the URL, copy the `code` from the failed localhost redirect, then finish with `linear-axi auth finish --code <code>`. Run `linear-axi auth logout` to remove the saved OAuth state; it is safe to rerun and does not unset bearer-token environment variables. Set `LINEAR_AXI_MCP_URL` to use a different MCP endpoint, or `CODEX_CONFIG` to read the URL from another Codex config file. Set `LINEAR_AXI_MCP_TOKEN` or `LINEAR_MCP_TOKEN` only when your endpoint expects a bearer token. Set `LINEAR_AXI_AUTH_FILE` to store OAuth state somewhere other than `${XDG_CONFIG_HOME:-~/.config}/linear-axi/oauth.json`.
 
+### App scopes
+
+App token requests use `LINEAR_AXI_TOKEN_SCOPE` when explicitly set. Otherwise they read the non-secret `${PI_CODING_AGENT_DIR:-~/.pi/agent}/config/linear-axi/app-scope.json`, for example `{ "scope": "read,write,comments:create" }`. `LINEAR_AXI_APP_SCOPE_FILE` selects another path. The file accepts comma-separated `read`, `write`, `issues:create`, and `comments:create`, without duplicates. Missing config keeps the default `read,comments:create`; malformed config refuses token exchange. Configured bearer tokens still take precedence.
+
+Changing scopes does not silently replace a still-valid cached token. An operator must explicitly refresh the app authorization or wait for normal expiry. Requesting different scopes can revoke other app-actor tokens. Ask for approval before editing this non-secret file or refreshing with broader scopes. Do not read, print or copy the credential/cache files. Scope config contains permissions only, never credentials.
+
 ## Project setup
 
 We store a `.linear-project` file to avoid having every new agent rediscover which Linear project the current coding project is for. Run this once from a Git repository to bind the repo to its Linear project by id, name, or slug:

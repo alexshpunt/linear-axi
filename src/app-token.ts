@@ -11,6 +11,8 @@ export interface AppTokenProviderOptions {
   env: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   cachePath?: string;
+  /** Non-secret operator scope config; explicit environment scopes take precedence. */
+  scopePath?: string;
 }
 
 /** Provides a Linear app token without exposing credentials to callers. */
@@ -18,11 +20,21 @@ export class LinearAppTokenProvider {
   private readonly env: NodeJS.ProcessEnv;
   private readonly fetchImpl: typeof fetch;
   private readonly cachePath: string;
+  private readonly scopePath: string;
 
-  constructor({ env, fetchImpl = fetch, cachePath }: AppTokenProviderOptions) {
+  constructor({ env, fetchImpl = fetch, cachePath, scopePath }: AppTokenProviderOptions) {
     this.env = env;
     this.fetchImpl = fetchImpl;
     this.cachePath = cachePath ?? env.LINEAR_AXI_TOKEN_FILE ?? defaultTokenPath(env);
+    this.scopePath =
+      scopePath ??
+      env.LINEAR_AXI_APP_SCOPE_FILE ??
+      join(
+        env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
+        "config",
+        "linear-axi",
+        "app-scope.json",
+      );
   }
 
   async getToken(forceRefresh = false): Promise<string> {
@@ -44,7 +56,7 @@ export class LinearAppTokenProvider {
 
     const body = new URLSearchParams({
       grant_type: "client_credentials",
-      scope: this.env.LINEAR_AXI_TOKEN_SCOPE ?? "read,comments:create",
+      scope: await this.requestedScope(),
       client_id: clientId,
       client_secret: clientSecret,
     });
@@ -76,6 +88,28 @@ export class LinearAppTokenProvider {
     return payload.access_token;
   }
 
+  private async requestedScope(): Promise<string> {
+    if (this.env.LINEAR_AXI_TOKEN_SCOPE !== undefined) return this.env.LINEAR_AXI_TOKEN_SCOPE;
+    let value: unknown;
+    try {
+      value = JSON.parse(await readFile(this.scopePath, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "read,comments:create";
+      throw new Error("LINEAR_INVALID_APP_SCOPE_CONFIG");
+    }
+    const scope =
+      value && typeof value === "object" && !Array.isArray(value)
+        ? (value as { scope?: unknown }).scope
+        : undefined;
+    const names = typeof scope === "string" ? scope.split(",") : [];
+    if (
+      !names.length ||
+      new Set(names).size !== names.length ||
+      names.some((name) => !["read", "write", "issues:create", "comments:create"].includes(name))
+    )
+      throw new Error("LINEAR_INVALID_APP_SCOPE_CONFIG");
+    return scope as string;
+  }
   async clearCache(): Promise<void> {
     try {
       await rm(this.cachePath);
