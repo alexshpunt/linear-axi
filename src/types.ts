@@ -1,5 +1,5 @@
 import type { Writable } from "node:stream";
-import type { PersonaCommentClient } from "./graphql.ts";
+import type { PersonaCommentClient, NativeSearchClient } from "./graphql.ts";
 
 export type InputRecord = Record<string, any>;
 export type Renderable = string | InputRecord;
@@ -40,6 +40,7 @@ export interface Runtime {
   mcpUrl: string;
   binPath?: string;
   personaClient?: PersonaCommentClient;
+  searchClient?: NativeSearchClient;
 }
 
 export interface MainContext {

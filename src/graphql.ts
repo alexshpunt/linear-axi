@@ -1,5 +1,16 @@
 import { LinearAppTokenProvider } from "./app-token.ts";
 import type { ResolvedPersona } from "./persona.ts";
+import {
+  nativeSearchPage,
+  nativeSearchQuery,
+  type NativeSearchInput,
+  type NativeSearchPage,
+} from "./lib/native-search.ts";
+
+/** Native read-only object search using the configured app authorization. */
+export interface NativeSearchClient {
+  searchObjects(input: NativeSearchInput): Promise<NativeSearchPage>;
+}
 
 export interface GraphqlCommentInput {
   issueId: string;
@@ -34,6 +45,51 @@ export class LinearGraphqlClient implements PersonaCommentClient {
     this.endpoint = endpoint;
     this.tokenProvider = tokenProvider;
     this.fetchImpl = fetchImpl;
+  }
+
+  /** Return bounded native identities; never expose response bodies or bearer tokens in errors. */
+  async searchObjects(input: NativeSearchInput): Promise<NativeSearchPage> {
+    const request = nativeSearchQuery(input);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      input.signal?.throwIfAborted();
+      let token: string;
+      try {
+        token = await this.tokenProvider.getToken(attempt === 1);
+      } catch {
+        input.signal?.throwIfAborted();
+        throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
+      }
+      const response = await this.fetchImpl(this.endpoint, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(request),
+        signal: input.signal,
+      });
+      if (response.status === 401 && attempt === 0) {
+        await this.tokenProvider.clearCache();
+        continue;
+      }
+      if (response.status === 401) throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
+      if (response.status === 403) throw new Error("LINEAR_PERMISSION_DENIED");
+      if (response.status === 429) throw new Error("LINEAR_RATE_LIMITED");
+      if (!response.ok) throw new Error("LINEAR_GRAPHQL_FAILED");
+      let payload: { data?: unknown; errors?: Array<{ extensions?: { code?: string } }> };
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error("LINEAR_INVALID_RESPONSE");
+      }
+      if (payload.errors?.length) {
+        const codes = payload.errors.map((error) => error.extensions?.code);
+        if (codes.includes("RATELIMITED") || codes.includes("RATE_LIMITED"))
+          throw new Error("LINEAR_RATE_LIMITED");
+        if (codes.includes("FORBIDDEN")) throw new Error("LINEAR_PERMISSION_DENIED");
+        if (codes.includes("UNAUTHENTICATED")) throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
+        throw new Error("LINEAR_GRAPHQL_FAILED");
+      }
+      return nativeSearchPage(payload.data, input);
+    }
+    throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
   }
 
   async createComment(input: GraphqlCommentInput): Promise<unknown> {

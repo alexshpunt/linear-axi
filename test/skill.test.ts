@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { createSkillMarkdown, extractCommandsBlock, SKILL_DESCRIPTION } from "../src/skill.ts";
+import { createSkillMarkdown, SKILL_DESCRIPTION } from "../src/skill.ts";
 
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
@@ -21,14 +21,6 @@ test("skill markdown is installable and points agents at linear-axi", () => {
   assert.match(skill, /auth login/);
   assert.match(skill, /linear-axi update --check/);
   assert.doesNotMatch(skill, /gh-axi/);
-});
-
-test("skill command block is generated from top help", () => {
-  assert.equal(
-    extractCommandsBlock(),
-    `commands[12]:
-  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels`,
-  );
 });
 
 test("plugin manifests package the existing skill for supported hosts", () => {

@@ -30,14 +30,20 @@ Use linear-axi whenever a task touches Linear: listing, viewing, creating, or up
 ## Commands
 
 ```
-commands[12]:
-  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels
+commands[14]:
+  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources
 ```
 
 Installed copies also inherit the SDK built-in `update` command.
 Run `linear-axi update --check` to compare the installed version with npm, or `linear-axi update` to upgrade.
 
 Run `linear-axi --help` for global flags, `linear-axi <resource> --help` for grouped subcommands, or `linear-axi <resource> <action> --help` for focused flags.
+
+## Native search and read-only resources
+
+Run `linear-axi search issues --query "SSH" --workspace <slug> --include-comments` for native GraphQL search. The other native kinds are `projects` and `documents`. These use the configured app authorization, not MCP OAuth; do not assume both principals have identical access. A bounded page has at most 50 identities and includes `hasMore`, a continuation cursor, and the native total. Issue team/project IDs use hard API filters; project/document constraints post-filter native pages, so an empty page may still have a continuation. Never claim global full-content coverage or invent snippets. Rate-limit and permission failures are explicit safe codes.
+
+Run `linear-axi resources list teams --query LPT --workspace <slug>` for a supported MCP directory query, not native full-text search. Supported directories are teams, users, labels, cycles, statuses, milestones, releases, and custom views (`views`). Cycles/statuses require `--scope <team-id>`; milestones require `--scope <project-id>`. Parent-list name matching reports its limited coverage. `resources view <kind> <id> --workspace <slug>` reads one explicit object; an attachment read returns its current download/link metadata only. No crawler, index, credential forwarding, or mutations are added by these commands. Use the CLI when the installed tool's action enum does not advertise these groups.
 
 ## Tips
 

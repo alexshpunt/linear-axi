@@ -20,6 +20,8 @@ import { milestoneCommand } from "./commands/milestones.ts";
 import { projectCommand } from "./commands/projects.ts";
 import { LIST_TOOL_ALIASES, normalizeError } from "./commands/shared.ts";
 import { statusCommand } from "./commands/statuses.ts";
+import { searchCommand } from "./commands/search.ts";
+import { resourceCommand } from "./commands/resources.ts";
 import { DESCRIPTION } from "./skill.ts";
 
 const { version: VERSION } = createRequire(import.meta.url)("../package.json");
@@ -32,6 +34,8 @@ const COMMANDS = {
     ]),
   ),
   init: initCommand,
+  search: searchCommand,
+  resources: resourceCommand,
   auth: authCommand,
   issues: issueCommand,
   issue: issueCommand,
@@ -134,6 +138,10 @@ export function formatError(error) {
 export async function makeRuntime(context) {
   const env = await loadDotEnv(context.env, context.cwd);
   const url = await resolveMcpUrl(env);
+  const graphql = new LinearGraphqlClient({
+    endpoint: env.LINEAR_AXI_GRAPHQL_URL,
+    tokenProvider: new LinearAppTokenProvider({ env }),
+  });
   return {
     cwd: context.cwd,
     env,
@@ -147,10 +155,8 @@ export async function makeRuntime(context) {
         token: env.LINEAR_AXI_MCP_TOKEN ?? env.LINEAR_MCP_TOKEN,
         authStorePath: env.LINEAR_AXI_AUTH_FILE,
       }),
-    personaClient: new LinearGraphqlClient({
-      endpoint: env.LINEAR_AXI_GRAPHQL_URL,
-      tokenProvider: new LinearAppTokenProvider({ env }),
-    }),
+    personaClient: graphql,
+    searchClient: graphql,
   };
 }
 

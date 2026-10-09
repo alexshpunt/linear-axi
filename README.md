@@ -100,9 +100,23 @@ We store a `.linear-project` file to avoid having every new agent rediscover whi
 linear-axi init --project "Roadmap"
 ```
 
+## Native search and directory reads
+
+```sh
+linear-axi search issues --query "SSH" --workspace alexshpunt --include-comments --limit 10
+linear-axi search projects --query "pi-agent-ide" --workspace alexshpunt
+linear-axi search documents --query "Original request" --workspace alexshpunt
+linear-axi resources list teams --query LPT --workspace alexshpunt
+linear-axi resources view teams <UUID> --workspace alexshpunt
+```
+
+Native search returns ranked object identities, server totals and continuation cursors, not full bodies or invented snippets. Its app authorization is separate from MCP OAuth. Issue `--team-id` and `--project-id` use hard API filters. Projects/documents are post-filtered when scoped: totals stay the server totals before filtering, and empty pages may still have a cursor. Pages are bounded to 50 items; rate-limit and permission errors use safe codes. No repo binding silently narrows these explicit workspace queries.
+
+`resources` verifies the MCP principal's workspace first. It supports API directory queries for teams, users, labels, custom views (`views`) and releases, plus name matching within returned cycle/status/milestone parent lists. Cycles/statuses require `--scope <team-id>`; milestones require `--scope <project-id>`. `resources view` reads a selected card or metadata row without crawling its links. Attachment UUID reads use `get_attachment`'s URL format, so the caller can delegate content to its normal Read provider. It never forwards credentials to that URL. Unsupported operations/scopes and incomplete lookups are explicit failures. These commands add no mutations or global index.
+
 ## Commands
 
-The CLI is organized as `linear-axi <resource> <action>`. Internally, each action forwards to the matching Linear MCP tool, then formats the result for agents. The shared AXI runtime owns top-level help, `-h`, version flags, unknown-command handling, the default dashboard frame, and the built-in `update` command. Run `linear-axi --help` for the top-level command list, `linear-axi <resource> --help` for grouped subcommand flags, or `linear-axi <resource> <action> --help` for the focused flag reference.
+The CLI is organized as `linear-axi <resource> <action>`. Most actions forward to a Linear MCP tool, then format the result for agents. Native object search uses the official GraphQL API through the configured app authorization. The shared AXI runtime owns top-level help, `-h`, version flags, unknown-command handling, the default dashboard frame, and the built-in `update` command. Run `linear-axi --help` for the top-level command list, `linear-axi <resource> --help` for grouped subcommand flags, or `linear-axi <resource> <action> --help` for the focused flag reference.
 
 ```sh
 linear-axi
