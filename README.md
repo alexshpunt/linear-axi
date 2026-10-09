@@ -118,9 +118,11 @@ linear-axi issues view LIN-123 --full
 linear-axi issues create --title "Fix auth" --team ENG --project "Roadmap"
 linear-axi issues update --id LIN-123 --state Done
 linear-axi projects list --query roadmap
+linear-axi projects view <id-or-slug> --full
 linear-axi projects create --name "Roadmap" --team ENG
 linear-axi projects update --id <id> --summary "Updated scope"
 linear-axi teams list
+linear-axi teams view <id-or-key> --full
 linear-axi users list --query morris
 linear-axi labels list --team ENG
 linear-axi comments list --issue LIN-123

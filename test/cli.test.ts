@@ -1564,6 +1564,78 @@ test("auth logout is an idempotent no-op when credentials are absent", async () 
   assert.match(output, /note: LINEAR_AXI_MCP_TOKEN or LINEAR_MCP_TOKEN remains configured/);
 });
 
+test("projects view reads full card resources by native slug without a list fallback", async () => {
+  const calls = [];
+  const output = await run(
+    ["projects", "view", "6f51449a9179", "--full"],
+    runtime({
+      listTools: async () => [{ name: "get_project" }],
+      callTool: async (name, args) => {
+        calls.push({ name, args });
+        return {
+          structuredContent: {
+            id: "P-LPT-1",
+            name: "IDE",
+            url: "https://linear.app/example/project/ide-6f51449a9179",
+            description: `${"x".repeat(1500)} Full description tail`,
+            documents: [{ id: "doc-id", title: "Spec" }],
+          },
+        };
+      },
+    }),
+  );
+  assert.deepEqual(calls, [
+    { name: "get_project", args: { query: "6f51449a9179", includeResources: true } },
+  ]);
+  assert.match(output, /project:/);
+  assert.match(output, /Full description tail/);
+  assert.match(output, /Spec/);
+});
+
+test("teams view reads one matching team using the query schema", async () => {
+  const calls = [];
+  const output = await run(
+    ["teams", "view", "LPT", "--full"],
+    runtime({
+      listTools: async () => [{ name: "get_team" }],
+      callTool: async (name, args) => {
+        calls.push({ name, args });
+        return {
+          structuredContent: {
+            id: "team-id",
+            key: "LPT",
+            name: "Tools",
+            description: "Team description",
+          },
+        };
+      },
+    }),
+  );
+  assert.deepEqual(calls, [{ name: "get_team", args: { query: "LPT" } }]);
+  assert.match(output, /team:/);
+  assert.match(output, /Team description/);
+});
+
+test("full project view refuses unavailable detail instead of returning a truncated list", async () => {
+  let called = false;
+  await assert.rejects(
+    () =>
+      run(
+        ["projects", "view", "project-id", "--full"],
+        runtime({
+          listTools: async () => [{ name: "list_projects" }],
+          callTool: async () => {
+            called = true;
+            return { structuredContent: { projects: [] } };
+          },
+        }),
+      ),
+    (error) =>
+      error instanceof Error && "toolUnavailable" in error && error.toolUnavailable === true,
+  );
+  assert.equal(called, false);
+});
+
 test("issues view full returns only matching issue detail", async () => {
   const calls = [];
   const output = await run(
@@ -2305,7 +2377,7 @@ test("resource group help is available before choosing a subcommand", async () =
   const output = await run(["projects", "--help"], runtime({}));
 
   assert.match(output, /usage: linear-axi projects <subcommand> \[flags\]/);
-  assert.match(output, /subcommands\[3\]:\n  list, create, update/);
+  assert.match(output, /subcommands\[4\]:\n  list, view, create, update/);
   assert.match(
     output,
     /flags\{list\}:\n  --query <text>, --team <team>, --state <state>, --limit <n> \(default 50\), --fields <a,b,c>, --full/,

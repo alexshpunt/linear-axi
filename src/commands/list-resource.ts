@@ -15,6 +15,7 @@ import {
 import { asArray, callAvailableTool, extractData } from "../lib/mcp-tools.ts";
 import { applyRepoProjectDefault } from "../lib/repo-project.ts";
 import { groupHelp, listAliasHelp } from "./help.ts";
+import { viewResourceCommand } from "./resource-view.ts";
 import {
   DEFAULT_LIMIT,
   LIST_BOOLEAN_FLAGS,
@@ -40,9 +41,12 @@ export async function listResourceCommand(alias, args, runtime) {
   const publicName = pluralName(alias);
   return dispatchCommandGroup(args, {
     name: publicName,
-    help: () => groupHelp(publicName, ["list"]),
+    help: () => groupHelp(publicName, publicName === "teams" ? ["list", "view"] : ["list"]),
     handlers: {
       list: (rest) => aliasListCommand(alias, rest, runtime),
+      ...(publicName === "teams"
+        ? { view: (rest) => viewResourceCommand("team", rest, runtime) }
+        : {}),
     },
     unknownHelp: [`Run \`linear-axi ${publicName} list\``],
   });

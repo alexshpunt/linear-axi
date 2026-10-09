@@ -8,6 +8,7 @@ import {
 import { compactProjectMutation } from "../lib/linear-format.ts";
 import { groupHelp, projectCreateHelp, projectUpdateHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
+import { viewResourceCommand } from "./resource-view.ts";
 import {
   ensureProjectDoesNotExist,
   ensureProjectExists,
@@ -44,9 +45,10 @@ const PROJECT_ID_ON_CREATE_HELP = [
 export async function projectCommand(args, runtime) {
   return dispatchCommandGroup(args, {
     name: "projects",
-    help: () => groupHelp("projects", ["list", "create", "update"]),
+    help: () => groupHelp("projects", ["list", "view", "create", "update"]),
     handlers: {
       list: (rest) => aliasListCommand("projects", rest, runtime),
+      view: (rest) => viewResourceCommand("project", rest, runtime),
       create: (rest) => createProjectCommand(rest, runtime),
       update: (rest) => updateProjectCommand(rest, runtime),
     },

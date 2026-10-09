@@ -46,6 +46,7 @@ export function groupHelp(name, subcommands) {
     ],
     projects: [
       "linear-axi projects list --limit 25",
+      "linear-axi projects view <id-or-slug> --full",
       'linear-axi projects create --name "Roadmap" --team ENG',
       'linear-axi projects update --id <id> --summary "Updated scope"',
       'linear-axi issues create --title "Task" --team ENG --project "Roadmap"',
