@@ -3,8 +3,8 @@ import { DEFAULT_LIMIT, PROJECT_SCOPED_LIST_ALIASES } from "./shared.ts";
 
 export function topHelp() {
   return `usage: linear-axi [command] [args] [flags]
-commands[14]:
-  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources
+commands[15]:
+  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources, assets
 flags[3]:
   --help, -h, -v/-V/--version
 examples:
@@ -211,7 +211,8 @@ export function projectUpdateHelp() {
   return `usage: linear-axi projects update --id <id> [fields]
 flags:
   --id <id>
-${PROJECT_MUTATION_FIELDS_HELP}examples:
+${PROJECT_MUTATION_FIELDS_HELP}  --description-file <path>
+examples:
   linear-axi projects update --id <id> --summary "Updated scope"
 `;
 }
@@ -385,7 +386,7 @@ const GROUP_FLAG_HELP = {
   projects: [
     "flags{list}:\n  --query <text>, --team <team>, --state <state>, --limit <n> (default 50), --fields <a,b,c>, --full",
     "flags{create}:\n  --name <text> (required), --team <team> or --teamId <id> (required), --summary <text>, --description <markdown>, --status <status>, --lead <user>",
-    "flags{update}:\n  --id <id> (required), --name <text>, --team <team> or --teamId <id>, --summary <text>, --description <markdown>, --status <status>, --lead <user>",
+    "flags{update}:\n  --id <id> (required), --name <text>, --team <team> or --teamId <id>, --summary <text>, --description <markdown> or --description-file <path>, --status <status>, --lead <user>",
   ],
   documents: [
     "flags{list}:\n  --project <project>, --all-projects, --query <text>, --team <team>, --limit <n> (default 50), --fields <a,b,c>, --full",

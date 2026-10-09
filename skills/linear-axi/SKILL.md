@@ -30,8 +30,8 @@ Use linear-axi whenever a task touches Linear: listing, viewing, creating, or up
 ## Commands
 
 ```
-commands[14]:
-  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources
+commands[15]:
+  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources, assets
 ```
 
 Installed copies also inherit the SDK built-in `update` command.
@@ -44,6 +44,14 @@ Run `linear-axi --help` for global flags, `linear-axi <resource> --help` for gro
 Run `linear-axi search issues --query "SSH" --workspace <slug> --include-comments` for native GraphQL search. The other native kinds are `projects` and `documents`. These use the configured app authorization, not MCP OAuth; do not assume both principals have identical access. A bounded page has at most 50 identities and includes `hasMore`, a continuation cursor, and the native total. Issue team/project IDs use hard API filters; project/document constraints post-filter native pages, so an empty page may still have a continuation. Never claim global full-content coverage or invent snippets. Rate-limit and permission failures are explicit safe codes.
 
 Run `linear-axi resources list teams --query LPT --workspace <slug>` for a supported MCP directory query, not native full-text search. Supported directories are teams, users, labels, cycles, statuses, milestones, releases, and custom views (`views`). Cycles/statuses require `--scope <team-id>`; milestones require `--scope <project-id>`. Parent-list name matching reports its limited coverage. `resources view <kind> <id> --workspace <slug>` reads one explicit object; an attachment read returns its current download/link metadata only. No crawler, index, credential forwarding, or mutations are added by these commands. Use the CLI when the installed tool's action enum does not advertise these groups.
+
+## Private files
+
+Run `linear-axi assets upload --workspace <slug> --file <local-file>` for a private binary upload. Add `--issue ENG-12` only to attach to that explicit issue; `--title` and `--content-type` are optional. No issue means no attachment or text change. Files must be local regular files, not symlinks, and at most 25 MiB. Receipts include size/SHA-256 and separate upload/attachment effects. A failed attachment does not hide a completed upload's asset URL. Never replay an unknown result.
+
+`assets download --workspace <slug> --url <private-asset-url> --output <new-local-file>` downloads original bytes from the documented HTTPS uploads host only. Redirects, signed URL query strings and output overwrites are refused. These operations reuse existing app authorization; working MCP Read does not prove storage permission. Do not request different app scopes without approval, since doing so can revoke other app tokens. Use the CLI if the installed tool does not advertise assets. Never print tokens or signed PUT URLs.
+
+Project updates accept `--description-file` as well as inline descriptions. Document and comment file flags remain `--content-file` and `--body-file`.
 
 ## Tips
 

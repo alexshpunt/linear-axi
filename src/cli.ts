@@ -22,6 +22,8 @@ import { LIST_TOOL_ALIASES, normalizeError } from "./commands/shared.ts";
 import { statusCommand } from "./commands/statuses.ts";
 import { searchCommand } from "./commands/search.ts";
 import { resourceCommand } from "./commands/resources.ts";
+import { assetCommand } from "./commands/assets.ts";
+import { LinearStorageClient } from "./storage.ts";
 import { DESCRIPTION } from "./skill.ts";
 
 const { version: VERSION } = createRequire(import.meta.url)("../package.json");
@@ -36,6 +38,7 @@ const COMMANDS = {
   init: initCommand,
   search: searchCommand,
   resources: resourceCommand,
+  assets: assetCommand,
   auth: authCommand,
   issues: issueCommand,
   issue: issueCommand,
@@ -138,10 +141,9 @@ export function formatError(error) {
 export async function makeRuntime(context) {
   const env = await loadDotEnv(context.env, context.cwd);
   const url = await resolveMcpUrl(env);
-  const graphql = new LinearGraphqlClient({
-    endpoint: env.LINEAR_AXI_GRAPHQL_URL,
-    tokenProvider: new LinearAppTokenProvider({ env }),
-  });
+  const tokenProvider = new LinearAppTokenProvider({ env });
+  const graphql = new LinearGraphqlClient({ endpoint: env.LINEAR_AXI_GRAPHQL_URL, tokenProvider });
+  const storage = new LinearStorageClient({ endpoint: env.LINEAR_AXI_GRAPHQL_URL, tokenProvider });
   return {
     cwd: context.cwd,
     env,
@@ -157,6 +159,7 @@ export async function makeRuntime(context) {
       }),
     personaClient: graphql,
     searchClient: graphql,
+    storageClient: storage,
   };
 }
 

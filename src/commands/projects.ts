@@ -1,5 +1,6 @@
 import { parseFlags } from "../args.ts";
 import {
+  applyTextFileFlag,
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
@@ -84,6 +85,11 @@ async function updateProjectCommand(args, runtime) {
   if (parsed.help) return projectUpdateHelp();
   const toolArgs = collectKnownArgs(parsed, PROJECT_MUTATION_FIELDS);
   requireValue(toolArgs.id, "updating a project requires --id", PROJECT_UPDATE_HELP);
+  await applyTextFileFlag(toolArgs, parsed, {
+    flag: "description-file",
+    field: "description",
+    cwd: runtime.cwd,
+  });
   await ensureProjectExists(toolArgs.id, runtime);
   return saveProject(toolArgs, runtime, ["update_project", "save_project"]);
 }
