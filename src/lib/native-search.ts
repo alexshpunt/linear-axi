@@ -143,9 +143,12 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
   const filteredIssues =
     input.kind === "issues" && !!(input.parentId || input.teamId || input.projectId);
   let cursor = info.endCursor;
+  const useCandidateCursor =
+    !!input.parentId ||
+    (filteredIssues && info.hasNextPage && cursor == null && results.nodes.length === 0);
   if (
     info.hasNextPage &&
-    !filteredIssues &&
+    !useCandidateCursor &&
     (typeof cursor !== "string" ||
       !cursor ||
       cursor === input.cursor ||
@@ -183,9 +186,9 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
       throw new Error("LINEAR_IDENTITY_MISMATCH");
     if (withinScope) items.push({ id, title, url: url.href });
   }
-  if (filteredIssues) {
-    // Linear filters search candidate windows after pagination and may return a null filtered
-    // cursor. The same request obtains a real candidate cursor; never invent or skip a window.
+  if (useCandidateCursor) {
+    // Parent windows need a verified candidate cursor. Other issue scopes use this only
+    // for empty pages without a cursor; their matching-page order can differ from candidates.
     const candidates = record(root.candidates);
     const candidateInfo = record(candidates.pageInfo);
     if (

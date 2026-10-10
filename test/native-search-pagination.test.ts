@@ -84,13 +84,15 @@ test("project pagination crosses an empty window without skipping later matches"
   const search = client(({ variables }) => {
     switch (variables.after) {
       case null:
-        return page([issue], [{ id: issue.id }, { id: "outside-one" }], true, "first-end");
-      case "first-end":
+        return page([issue], [{ id: "outside-one" }, { id: "outside-two" }], true, "first-end");
+      case "issue-one":
         return page([], [{ id: "outside-two" }, { id: "outside-three" }], true, "middle-end");
       case "middle-end":
         return page([later], [{ id: later.id }], false, later.id);
       default:
-        assert.fail("Search used a fabricated, repeated or filtered cursor");
+        assert.fail(
+          "Search did not preserve the matching cursor or the verified empty-window cursor",
+        );
     }
   }, requests);
   const ids: string[] = [];
@@ -108,10 +110,23 @@ test("project pagination crosses an empty window without skipping later matches"
   assert.deepEqual(ids, ["ENG-12", "ENG-13"]);
   assert.deepEqual(
     requests.map(({ variables }) => variables.after),
-    [null, "first-end", "middle-end"],
+    [null, "issue-one", "middle-end"],
   );
 });
 
+test("a candidate window cannot replace a broken cursor on a non-empty scoped page", async () => {
+  const valid = page([issue], [{ id: "outside-one" }]);
+  for (const cursor of [null, "", "previous", "bad\ncursor"]) {
+    await assert.rejects(
+      () =>
+        client({
+          ...valid,
+          results: { ...valid.results, pageInfo: { hasNextPage: true, endCursor: cursor } },
+        }).searchObjects({ ...input, projectId: "project-id", cursor: "previous" }),
+      /LINEAR_INVALID_RESPONSE/,
+    );
+  }
+});
 test("an empty final project page is a successful end, not a missing cursor", async () => {
   const result = await client(page([], [], false, null)).searchObjects({
     ...input,
@@ -123,11 +138,11 @@ test("an empty final project page is a successful end, not a missing cursor", as
   assert.equal(result.cursor, undefined);
 });
 
-test("project candidate windows reject malformed progress and mismatched rows", async () => {
-  const valid = page([issue], [{ id: issue.id }]);
+test("empty project candidate windows reject malformed progress and foreign results", async () => {
+  const valid = page([], [{ id: "outside-one" }]);
   for (const candidates of [
     undefined,
-    { ...valid.candidates, nodes: [{ id: "different-window" }] },
+    { ...valid.candidates, nodes: [{ id: "" }] },
     { ...valid.candidates, nodes: [{ id: issue.id }, { id: issue.id }] },
     { ...valid.candidates, totalCount: 7 },
     { ...valid.candidates, pageInfo: { hasNextPage: false, endCursor: null } },
