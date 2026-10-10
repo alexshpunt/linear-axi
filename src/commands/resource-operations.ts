@@ -1,0 +1,240 @@
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import path from "node:path";
+import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import formats from "ajv-formats";
+import type { FormatsPlugin } from "ajv-formats";
+import { parseFlags, usage } from "../args.ts";
+import { renderToon } from "../format.ts";
+import { extractData } from "../lib/mcp-tools.ts";
+import { isLinearOperation, isReadOnlyOperation } from "../lib/operation-catalog.ts";
+import type { LinearOperation } from "../lib/operation-catalog.ts";
+import type { InputRecord, McpTool, Runtime } from "../types.ts";
+
+const MAX_INPUT_BYTES = 2 * 1024 * 1024;
+interface AvailableOperation extends McpTool {
+  inputSchema: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+}
+export type OperationEffect = "applied" | "not-applied" | "unknown";
+/** One backend invocation. Data is JSON so nested resources remain lossless in compact TOON. */
+export interface OperationReceipt {
+  workspace: string;
+  operation: LinearOperation;
+  effect: OperationEffect;
+  data: string;
+  error?: string;
+}
+
+/** Internal provider transport only; it does not register another agent tool family. */
+export async function resourceOperationCommand(args: string[], runtime: Runtime): Promise<string> {
+  const parsed = parseFlags(args, {
+    boolean: ["help"],
+    example: "resources capabilities --workspace example",
+  });
+  if (parsed.help)
+    return "usage: linear-axi resources capabilities --workspace <slug>\nusage: linear-axi resources invoke <approved-operation> --workspace <slug> --input-file <local-json-file>\ndescription: Internal provider transport. Reads only approved live schemas, checks workspace and input before invoking a closed-catalog operation. Inputs are at most 2 MiB. Mutation failures after dispatch are unknown and never retried. The caller owns target-specific approval and saved-resource verification.\n";
+  const [action, operation] = parsed.positionals;
+  const flags = new Set([
+    "positionals",
+    "workspace",
+    ...(action === "invoke" ? ["input-file"] : []),
+  ]);
+  if (
+    !["capabilities", "invoke"].includes(action) ||
+    parsed.positionals.length !== (action === "invoke" ? 2 : 1) ||
+    !Object.keys(parsed).every((key) => flags.has(key)) ||
+    !/^[A-Za-z0-9_-]+$/u.test(parsed.workspace ?? "")
+  )
+    throw usage("invalid resource operation");
+  if (action === "invoke" && !isLinearOperation(operation))
+    throw new Error("LINEAR_RESOURCE_UNSUPPORTED");
+  // Bounded local input is checked before even a read-only network call.
+  const input =
+    action === "invoke" ? await readInput(parsed["input-file"], runtime.cwd) : undefined;
+  const available = await availableOperations(runtime);
+  await verifyWorkspace(runtime, parsed.workspace);
+  if (action === "capabilities") {
+    return renderToon({
+      capabilities: {
+        workspace: parsed.workspace,
+        items: available
+          .filter((tool) => isLinearOperation(tool.name))
+          .map((tool) => ({
+            name: tool.name,
+            inputSchema: JSON.stringify(tool.inputSchema),
+            annotations: JSON.stringify(tool.annotations ?? {}),
+          })),
+      },
+    });
+  }
+  const tool = available.find((tool) => tool.name === operation);
+  if (!tool) throw new Error("LINEAR_RESOURCE_UNSUPPORTED");
+  validateInput(tool.inputSchema, input!);
+  const receipt: OperationReceipt = {
+    workspace: parsed.workspace,
+    operation: operation as LinearOperation,
+    effect: "not-applied",
+    data: "null",
+  };
+  try {
+    const result = await runtime.client.callTool(operation, input!);
+    if (result?.isError) {
+      receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
+      receipt.error = "LINEAR_RESOURCE_FAILED";
+    } else {
+      receipt.effect = "applied";
+      receipt.data = JSON.stringify(extractData(result));
+      if (receipt.data === undefined) throw new Error("LINEAR_INVALID_RESPONSE");
+    }
+  } catch {
+    receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
+    receipt.error = "LINEAR_RESOURCE_FAILED";
+    receipt.data = "null";
+  }
+  return renderToon({ invocation: receipt });
+}
+
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function availableOperations(runtime: Runtime): Promise<AvailableOperation[]> {
+  let tools: McpTool[];
+  try {
+    tools = await runtime.client.listTools();
+  } catch {
+    throw new Error("LINEAR_RESOURCE_FAILED");
+  }
+  const available: AvailableOperation[] = [];
+  const seen = new Set<string>();
+  for (const tool of tools) {
+    if (!isLinearOperation(tool.name)) continue;
+    const candidate = tool as Partial<AvailableOperation>;
+    if (seen.has(tool.name) || !object(candidate.inputSchema))
+      throw new Error("LINEAR_SCHEMA_INVALID");
+    if (candidate.annotations !== undefined && !object(candidate.annotations))
+      throw new Error("LINEAR_SCHEMA_INVALID");
+    available.push(candidate as AvailableOperation);
+    seen.add(tool.name);
+  }
+  return available.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function verifyWorkspace(runtime: Runtime, workspace: string): Promise<void> {
+  let result;
+  try {
+    result = await runtime.client.callTool("get_workspace", {});
+  } catch {
+    throw new Error("LINEAR_RESOURCE_FAILED");
+  }
+  if (result?.isError) throw new Error("LINEAR_RESOURCE_FAILED");
+  const value = extractData(result);
+  if (!object(value) || value.url !== `https://linear.app/${workspace}`)
+    throw new Error("LINEAR_IDENTITY_MISMATCH");
+}
+
+async function readInput(filename: unknown, cwd: string): Promise<InputRecord> {
+  if (typeof filename !== "string" || !filename || filename.includes("://"))
+    throw new Error("LINEAR_INPUT_INVALID");
+  let file;
+  try {
+    file = await open(
+      path.resolve(cwd, filename),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const info = await file.stat();
+    if (!info.isFile()) throw new Error("LINEAR_INPUT_INVALID");
+    if (info.size > MAX_INPUT_BYTES) throw new Error("LINEAR_INPUT_TOO_LARGE");
+    const buffer = Buffer.alloc(MAX_INPUT_BYTES + 1);
+    let size = 0;
+    for (;;) {
+      const { bytesRead } = await file.read(buffer, size, buffer.length - size, size);
+      size += bytesRead;
+      if (size > MAX_INPUT_BYTES) throw new Error("LINEAR_INPUT_TOO_LARGE");
+      if (!bytesRead) break;
+    }
+    const input = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)),
+    );
+    if (!object(input)) throw new Error("LINEAR_INPUT_INVALID");
+    return input;
+  } catch (error) {
+    if (error instanceof Error && error.message === "LINEAR_INPUT_TOO_LARGE") throw error;
+    throw new Error("LINEAR_INPUT_INVALID");
+  } finally {
+    await file?.close();
+  }
+}
+
+// Omitted additionalProperties must not silently accept invented fields. Explicit map schemas stay open.
+function closeNamedObjects(schema: unknown): unknown {
+  if (!object(schema)) return schema;
+  const closed = { ...schema };
+  if (object(schema.properties) && schema.additionalProperties === undefined)
+    closed.additionalProperties = false;
+  for (const key of ["properties", "patternProperties", "$defs", "definitions"]) {
+    if (object(schema[key]))
+      closed[key] = Object.fromEntries(
+        Object.entries(schema[key]).map(([name, value]) => [name, closeNamedObjects(value)]),
+      );
+  }
+  for (const key of [
+    "items",
+    "additionalProperties",
+    "unevaluatedProperties",
+    "contains",
+    "propertyNames",
+    "not",
+    "if",
+    "then",
+    "else",
+  ])
+    if (object(schema[key])) closed[key] = closeNamedObjects(schema[key]);
+  for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"])
+    if (Array.isArray(schema[key])) closed[key] = schema[key].map(closeNamedObjects);
+  return closed;
+}
+function validateInput(schema: Record<string, unknown>, input: InputRecord): void {
+  if (schema.type !== "object" || !object(schema.properties ?? {}))
+    throw new Error("LINEAR_SCHEMA_INVALID");
+  const properties = (schema.properties ?? {}) as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !Object.hasOwn(properties, key)))
+    throw new Error("LINEAR_INPUT_INVALID");
+  // Some published schemas omit minLength on identities; empty targets never authorize a call.
+  if (
+    Object.entries(input).some(
+      ([key, value]) =>
+        /^(?:id|query|issue|project|team|user|diff|release|template|milestone|parentId|[A-Za-z]+Id)$/u.test(
+          key,
+        ) &&
+        typeof value === "string" &&
+        !value.trim(),
+    )
+  )
+    throw new Error("LINEAR_INPUT_INVALID");
+  let validate;
+  try {
+    const options = {
+      strictSchema: true,
+      strictTypes: false,
+      strictTuples: false,
+      strictRequired: false,
+      coerceTypes: false,
+      useDefaults: false,
+      removeAdditional: false,
+      logger: false as const,
+    };
+    const ajv =
+      typeof schema.$schema === "string" && schema.$schema.includes("2020-12")
+        ? new Ajv2020(options)
+        : new Ajv(options);
+    (formats as unknown as FormatsPlugin)(ajv);
+    validate = ajv.compile(closeNamedObjects(schema));
+    if (validate.$async) throw new Error("LINEAR_SCHEMA_INVALID");
+  } catch {
+    throw new Error("LINEAR_SCHEMA_INVALID");
+  }
+  if (!validate(input)) throw new Error("LINEAR_INPUT_INVALID");
+}

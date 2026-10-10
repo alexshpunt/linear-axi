@@ -12,6 +12,8 @@ export interface NativeSearchInput {
   includeArchived?: boolean;
   teamId?: string;
   projectId?: string;
+  /** Canonical parent UUID. Includes direct children only, never descendants. */
+  parentId?: string;
   signal?: AbortSignal;
 }
 /** Stable native identities plus server pagination. Totals are server totals before post-filtering. */
@@ -24,10 +26,11 @@ export interface NativeSearchPage {
   cursor?: string;
   totalCount: number;
   postFiltered: boolean;
+  parentId?: string;
 }
 
 const FIELDS = {
-  issues: "id identifier title url team { id } project { id }",
+  issues: "id identifier title url team { id } project { id } parent { id }",
   projects: "id name url teams { nodes { id } }",
   documents: "id title url project { id } team { id } issue { team { id } project { id } }",
 } satisfies Record<NativeSearchKind, string>;
@@ -40,7 +43,10 @@ export function nativeSearchQuery(input: NativeSearchInput): {
   if (
     !Object.hasOwn(FIELDS, input.kind) ||
     !input.term.trim() ||
-    !/^[A-Za-z0-9_-]+$/u.test(input.workspace)
+    !/^[A-Za-z0-9_-]+$/u.test(input.workspace) ||
+    (input.parentId !== undefined &&
+      (input.kind !== "issues" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(input.parentId)))
   )
     throw new Error("LINEAR_INVALID_QUERY");
   const first = input.limit ?? 50;
@@ -61,6 +67,7 @@ export function nativeSearchQuery(input: NativeSearchInput): {
   const filter = {
     ...(input.teamId ? { team: { id: { eq: input.teamId } } } : {}),
     ...(input.projectId ? { project: { id: { eq: input.projectId } } } : {}),
+    ...(input.parentId ? { parent: { id: { eq: input.parentId.toLowerCase() } } } : {}),
   };
   const hardFilter = input.kind === "issues" && Object.keys(filter).length > 0;
   return {
@@ -70,6 +77,15 @@ export function nativeSearchQuery(input: NativeSearchInput): {
     nodes { ${FIELDS[input.kind]} }
     pageInfo { hasNextPage endCursor }
     totalCount
+  }${
+    input.parentId
+      ? `
+  candidates: searchIssues(term: $term, first: $first, after: $after, includeComments: $includeComments, includeArchived: $includeArchived) {
+    nodes { id }
+    pageInfo { hasNextPage endCursor }
+    totalCount
+  }`
+      : ""
   }
 }`,
     variables: {
@@ -101,7 +117,10 @@ function scoped(node: Record<string, any>, input: NativeSearchInput): boolean {
   return (
     (!input.projectId ||
       (input.kind === "projects" ? node.id === input.projectId : projectId === input.projectId)) &&
-    (!input.teamId || (Array.isArray(teamIds) && teamIds.includes(input.teamId)))
+    (!input.teamId || (Array.isArray(teamIds) && teamIds.includes(input.teamId))) &&
+    (!input.parentId ||
+      (typeof node.parent?.id === "string" &&
+        node.parent.id.toLowerCase() === input.parentId.toLowerCase()))
   );
 }
 
@@ -121,9 +140,10 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
     results.totalCount < 0
   )
     throw new Error("LINEAR_INVALID_RESPONSE");
-  const cursor = info.endCursor;
+  let cursor = info.endCursor;
   if (
     info.hasNextPage &&
+    !input.parentId &&
     (typeof cursor !== "string" ||
       !cursor ||
       cursor === input.cursor ||
@@ -131,7 +151,8 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
       /[\r\n]/u.test(cursor))
   )
     throw new Error("LINEAR_INVALID_RESPONSE");
-  const postFiltered = input.kind !== "issues" && !!(input.teamId || input.projectId);
+  const postFiltered =
+    !!input.parentId || (input.kind !== "issues" && !!(input.teamId || input.projectId));
   const items: NativeSearchPage["items"] = [];
   for (const value of results.nodes) {
     const node = record(value);
@@ -157,8 +178,38 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
     if (input.kind === "issues" && url.pathname.split("/")[3] !== id)
       throw new Error("LINEAR_IDENTITY_MISMATCH");
     const withinScope = scoped(node, input);
-    if (!withinScope && !postFiltered) throw new Error("LINEAR_IDENTITY_MISMATCH");
+    if (!withinScope && (input.kind === "issues" || !postFiltered))
+      throw new Error("LINEAR_IDENTITY_MISMATCH");
     if (withinScope) items.push({ id, title, url: url.href });
+  }
+  if (input.parentId) {
+    // Linear filters search candidate windows after pagination and may return a null filtered
+    // cursor. The same request obtains a real candidate cursor; never invent or skip a window.
+    const candidates = record(root.candidates);
+    const candidateInfo = record(candidates.pageInfo);
+    if (
+      !Array.isArray(candidates.nodes) ||
+      candidates.nodes.length > (input.limit ?? 50) ||
+      candidateInfo.hasNextPage !== info.hasNextPage ||
+      candidates.totalCount !== results.totalCount
+    )
+      throw new Error("LINEAR_INVALID_RESPONSE");
+    const ids = new Set(candidates.nodes.map((value) => text(record(value).id)));
+    if (
+      ids.size !== candidates.nodes.length ||
+      results.nodes.some((value) => !ids.has(text(record(value).id)))
+    )
+      throw new Error("LINEAR_INVALID_RESPONSE");
+    cursor = candidateInfo.endCursor;
+    if (
+      info.hasNextPage &&
+      (typeof cursor !== "string" ||
+        !cursor ||
+        cursor === input.cursor ||
+        cursor.length > 1024 ||
+        /[\r\n]/u.test(cursor))
+    )
+      throw new Error("LINEAR_INVALID_RESPONSE");
   }
   return {
     kind: input.kind,
@@ -169,5 +220,6 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
     ...(info.hasNextPage ? { cursor } : {}),
     totalCount: results.totalCount,
     postFiltered,
+    ...(input.parentId ? { parentId: input.parentId.toLowerCase() } : {}),
   };
 }

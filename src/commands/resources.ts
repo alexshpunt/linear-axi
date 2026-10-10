@@ -1,6 +1,8 @@
 import { parseFlags, usage } from "../args.ts";
 import { renderToon } from "../format.ts";
 import { asArray, callAvailableTool, extractData } from "../lib/mcp-tools.ts";
+import { resourceOperationCommand } from "./resource-operations.ts";
+import { childrenCommand } from "./children.ts";
 import type { Runtime } from "../types.ts";
 
 // Each entry is a confirmed read-only MCP operation, not a user-selected tool name.
@@ -43,12 +45,15 @@ async function readTool(runtime: Runtime, name: string, args: Record<string, unk
 }
 /** Bounded API directory lookup and explicit resource reads using the existing MCP authorization. */
 export async function resourceCommand(args: string[], runtime: Runtime): Promise<string> {
+  if (args[0] === "children") return childrenCommand(args.slice(1), runtime);
+  if (args[0] === "capabilities" || args[0] === "invoke")
+    return resourceOperationCommand(args, runtime);
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: "resources list teams --query LPT --workspace alexshpunt",
   });
   if (parsed.help)
-    return "usage: linear-axi resources <list|view> <teams|users|labels|cycles|statuses|milestones|releases|views|attachments> [id] --workspace <slug> [--query <text>] [--scope <parent>] [--limit 50] [--cursor <cursor>]\ndescription: API-supported directory lookup and explicit reads, not global full-text search. Cycles/statuses require a team; milestones require a project.\n";
+    return "usage: linear-axi resources <list|view> <teams|users|labels|cycles|statuses|milestones|releases|views|attachments> [id] --workspace <slug> [--query <text>] [--scope <parent>] [--limit 50] [--cursor <cursor>]\nusage: linear-axi resources capabilities --workspace <slug>\nusage: linear-axi resources invoke <approved-operation> --workspace <slug> --input-file <local-json-file>\ndescription: List/view are read-only API directories, not global full-text search. Cycles/statuses require a team; milestones require a project. Capabilities/invoke are internal schema-validated provider transport; the caller owns approval and resource verification.\n";
   const [action, kind, id] = parsed.positionals;
   const allowed = new Set([
     "positionals",

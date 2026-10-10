@@ -61,6 +61,65 @@ test("native search CLI forwards explicit scope, pagination and comment coverage
     /unsupported search flag/,
   );
 });
+test("native child search forwards the verified parent UUID and refuses other kinds before dispatch", async () => {
+  const parentId = "01234567-89ab-4cde-8fab-0123456789ab";
+  const r = runtime({});
+  const inputs: unknown[] = [];
+  r.searchClient = {
+    searchObjects: async (input) => {
+      inputs.push(input);
+      return {
+        kind: input.kind,
+        term: input.term,
+        workspace: input.workspace,
+        items: [],
+        totalCount: 0,
+        hasMore: false,
+        postFiltered: false,
+      };
+    },
+  };
+  await run(
+    [
+      "search",
+      "issues",
+      "--query",
+      "word",
+      "--workspace",
+      "example",
+      "--parent-id",
+      parentId,
+      "--team-id",
+      "team",
+      "--project-id",
+      "project",
+      "--cursor",
+      "next",
+    ],
+    r,
+  );
+  assert.equal((inputs[0] as { parentId: string }).parentId, parentId);
+  assert.equal((inputs[0] as { cursor: string }).cursor, "next");
+  for (const kind of ["projects", "documents"])
+    await assert.rejects(
+      () =>
+        run(
+          ["search", kind, "--query", "word", "--workspace", "example", "--parent-id", parentId],
+          r,
+        ),
+      /parent scope/,
+    );
+  for (const invalid of ["ENG-12", "not-an-id"])
+    await assert.rejects(
+      () =>
+        run(
+          ["search", "issues", "--query", "word", "--workspace", "example", "--parent-id", invalid],
+          r,
+        ),
+      /parent scope/,
+    );
+  assert.equal(inputs.length, 1);
+});
 test("directory search verifies workspace and forwards only the real API lookup fields", async () => {
   const calls: Array<[string, unknown]> = [];
   const r = runtime(

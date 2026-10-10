@@ -194,6 +194,188 @@ test("native search refreshes once and sanitizes rate, permission and GraphQL fa
   });
 });
 
+const parentId = "01234567-89ab-4cde-8fab-0123456789ab";
+
+test("direct child native search combines parent, team and project filters and preserves the cursor", async () => {
+  const requests: any[] = [];
+  const client = searchClient(
+    {
+      organization: { urlKey: "example" },
+      results: {
+        nodes: [
+          {
+            id: "child-uuid",
+            identifier: "ENG-13",
+            title: "Child",
+            url: "https://linear.app/example/issue/ENG-13/child",
+            parent: { id: parentId },
+            team: { id: "team-id" },
+            project: { id: "project-id" },
+          },
+        ],
+        pageInfo: { hasNextPage: true, endCursor: "child-next" },
+        totalCount: 2,
+      },
+      candidates: {
+        nodes: [{ id: "child-uuid" }],
+        pageInfo: { hasNextPage: true, endCursor: "candidate-next" },
+        totalCount: 2,
+      },
+    },
+    requests,
+  );
+  const page = await client.searchObjects({
+    kind: "issues",
+    term: "comment word",
+    workspace: "example",
+    parentId,
+    teamId: "team-id",
+    projectId: "project-id",
+    cursor: "previous",
+    limit: 1,
+    includeComments: true,
+  });
+  assert.deepEqual(requests[0].variables.filter, {
+    parent: { id: { eq: parentId } },
+    team: { id: { eq: "team-id" } },
+    project: { id: { eq: "project-id" } },
+  });
+  assert.match(requests[0].query, /parent \{ id \}/);
+  assert.match(requests[0].query, /filter: \$filter/);
+  assert.equal(requests[0].variables.after, "previous");
+  assert.equal(requests[0].variables.includeComments, true);
+  assert.equal(page.cursor, "candidate-next");
+  assert.equal(page.totalCount, 2);
+  assert.equal(page.postFiltered, true);
+  assert.equal(page.items[0].id, "ENG-13");
+});
+
+test("direct child search rejects outside parents instead of silently widening its scope", async () => {
+  for (const parent of [null, { id: "other-parent" }, { id: "grandchild-parent" }]) {
+    const client = searchClient({
+      organization: { urlKey: "example" },
+      results: {
+        nodes: [
+          {
+            id: "child-uuid",
+            identifier: "ENG-13",
+            title: "Child",
+            url: "https://linear.app/example/issue/ENG-13/child",
+            parent,
+          },
+        ],
+        pageInfo: { hasNextPage: false, endCursor: null },
+        totalCount: 1,
+      },
+    });
+    await assert.rejects(
+      () => client.searchObjects({ kind: "issues", term: "word", workspace: "example", parentId }),
+      /LINEAR_IDENTITY_MISMATCH/,
+    );
+  }
+});
+
+test("parent-scoped native empty pages retain continuation and server totals", async () => {
+  const client = searchClient({
+    organization: { urlKey: "example" },
+    results: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "child-next" }, totalCount: 3 },
+    candidates: {
+      nodes: [],
+      pageInfo: { hasNextPage: true, endCursor: "child-next" },
+      totalCount: 3,
+    },
+  });
+  const page = await client.searchObjects({
+    kind: "issues",
+    term: "word",
+    workspace: "example",
+    parentId,
+  });
+  assert.deepEqual(page.items, []);
+  assert.equal(page.cursor, "child-next");
+  assert.equal(page.totalCount, 3);
+  assert.equal(page.hasMore, true);
+});
+
+test("native filtered pages continue using a verified candidate window when Linear omits the filtered cursor", async () => {
+  const requests: any[] = [];
+  const client = searchClient(
+    {
+      organization: { urlKey: "example" },
+      results: { nodes: [], pageInfo: { hasNextPage: true, endCursor: null }, totalCount: 10 },
+      candidates: {
+        nodes: [{ id: "outside-one" }, { id: "outside-two" }],
+        pageInfo: { hasNextPage: true, endCursor: "candidate-next" },
+        totalCount: 10,
+      },
+    },
+    requests,
+  );
+  const page = await client.searchObjects({
+    kind: "issues",
+    term: "word",
+    workspace: "example",
+    parentId,
+    limit: 2,
+  });
+  assert.deepEqual(page.items, []);
+  assert.equal(page.cursor, "candidate-next");
+  assert.equal(page.hasMore, true);
+  assert.equal(page.totalCount, 10);
+  assert.equal(page.postFiltered, true);
+  assert.match(requests[0].query, /candidates: searchIssues\(/);
+});
+
+test("a candidate continuation cannot silently skip filtered matches outside its verified page", async () => {
+  const client = searchClient({
+    organization: { urlKey: "example" },
+    results: {
+      nodes: [
+        {
+          id: "child-uuid",
+          identifier: "ENG-13",
+          title: "Child",
+          url: "https://linear.app/example/issue/ENG-13/child",
+          parent: { id: parentId },
+        },
+      ],
+      pageInfo: { hasNextPage: true, endCursor: "child-next" },
+      totalCount: 10,
+    },
+    candidates: {
+      nodes: [{ id: "different-window" }],
+      pageInfo: { hasNextPage: true, endCursor: "candidate-next" },
+      totalCount: 10,
+    },
+  });
+  await assert.rejects(
+    () => client.searchObjects({ kind: "issues", term: "word", workspace: "example", parentId }),
+    /LINEAR_INVALID_RESPONSE/,
+  );
+});
+test("parent scope is issues-only and requires a verified UUID before authorization", async () => {
+  const requests: any[] = [];
+  const client = searchClient({}, requests);
+  for (const kind of ["projects", "documents"] as const) {
+    await assert.rejects(
+      () => client.searchObjects({ kind, term: "word", workspace: "example", parentId }),
+      /LINEAR_INVALID_QUERY/,
+    );
+  }
+  for (const invalid of ["", "ENG-12", "not-an-id", "01234567-89ab-4cde-8fab-0123456789ab\n"]) {
+    await assert.rejects(
+      () =>
+        client.searchObjects({
+          kind: "issues",
+          term: "word",
+          workspace: "example",
+          parentId: invalid,
+        }),
+      /LINEAR_INVALID_QUERY/,
+    );
+  }
+  assert.equal(requests.length, 0);
+});
 const persona: ResolvedPersona = {
   role: "qa",
   agentId: "qa-03",

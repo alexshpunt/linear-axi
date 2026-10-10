@@ -16,15 +16,18 @@ export interface ParseFlagOptions {
 }
 
 export interface McpClientLike {
-  listTools(): Promise<Array<{ name: string }>>;
+  listTools(): Promise<McpTool[]>;
   callTool(name: string, args: InputRecord): Promise<any>;
   finishAuth?(code: string): Promise<void>;
   logoutAuth?(): Promise<{ removed: boolean; tokenConfigured: boolean }>;
   close?(): Promise<void>;
 }
 
+/** Advertised MCP operation metadata; schemas are consumed only by the closed resource adapter. */
 export interface McpTool {
   name: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
 }
 
 export interface McpResult {

@@ -1,4 +1,10 @@
 import { LinearAppTokenProvider } from "./app-token.ts";
+import {
+  nativeChildrenPage,
+  nativeChildrenQuery,
+  type NativeChildrenInput,
+  type NativeChildrenPage,
+} from "./lib/native-children.ts";
 import type { ResolvedPersona } from "./persona.ts";
 import {
   nativeSearchPage,
@@ -10,6 +16,7 @@ import {
 /** Native read-only object search using the configured app authorization. */
 export interface NativeSearchClient {
   searchObjects(input: NativeSearchInput): Promise<NativeSearchPage>;
+  listChildren?(input: NativeChildrenInput): Promise<NativeChildrenPage>;
 }
 
 export interface GraphqlCommentInput {
@@ -49,21 +56,35 @@ export class LinearGraphqlClient implements PersonaCommentClient {
 
   /** Return bounded native identities; never expose response bodies or bearer tokens in errors. */
   async searchObjects(input: NativeSearchInput): Promise<NativeSearchPage> {
-    const request = nativeSearchQuery(input);
+    return nativeSearchPage(await this.readQuery(nativeSearchQuery(input), input.signal), input);
+  }
+
+  /** Read direct children with the same existing native API authorization. */
+  async listChildren(input: NativeChildrenInput): Promise<NativeChildrenPage> {
+    return nativeChildrenPage(
+      await this.readQuery(nativeChildrenQuery(input), input.signal),
+      input,
+    );
+  }
+
+  private async readQuery(
+    request: { query: string; variables: Record<string, unknown> },
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      input.signal?.throwIfAborted();
+      signal?.throwIfAborted();
       let token: string;
       try {
         token = await this.tokenProvider.getToken(attempt === 1);
       } catch {
-        input.signal?.throwIfAborted();
+        signal?.throwIfAborted();
         throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
       }
       const response = await this.fetchImpl(this.endpoint, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(request),
-        signal: input.signal,
+        signal,
       });
       if (response.status === 401 && attempt === 0) {
         await this.tokenProvider.clearCache();
@@ -87,7 +108,7 @@ export class LinearGraphqlClient implements PersonaCommentClient {
         if (codes.includes("UNAUTHENTICATED")) throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
         throw new Error("LINEAR_GRAPHQL_FAILED");
       }
-      return nativeSearchPage(payload.data, input);
+      return payload.data;
     }
     throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
   }

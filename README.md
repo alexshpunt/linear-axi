@@ -114,11 +114,23 @@ linear-axi search projects --query "pi-agent-ide" --workspace alexshpunt
 linear-axi search documents --query "Original request" --workspace alexshpunt
 linear-axi resources list teams --query LPT --workspace alexshpunt
 linear-axi resources view teams <UUID> --workspace alexshpunt
+linear-axi resources children --workspace alexshpunt --parent-id <UUID> --limit 50
+linear-axi search issues --query "SSH" --workspace alexshpunt --parent-id <UUID> --include-comments
 ```
 
 Native search returns ranked object identities, server totals and continuation cursors, not full bodies or invented snippets. Its app authorization is separate from MCP OAuth. Issue `--team-id` and `--project-id` use hard API filters. Projects/documents are post-filtered when scoped: totals stay the server totals before filtering, and empty pages may still have a cursor. Pages are bounded to 50 items; rate-limit and permission errors use safe codes. No repo binding silently narrows these explicit workspace queries.
 
-`resources` verifies the MCP principal's workspace first. It supports API directory queries for teams, users, labels, custom views (`views`) and releases, plus name matching within returned cycle/status/milestone parent lists. Cycles/statuses require `--scope <team-id>`; milestones require `--scope <project-id>`. `resources view` reads a selected card or metadata row without crawling its links. Attachment UUID reads use `get_attachment`'s URL format, so the caller can delegate content to its normal Read provider. It never forwards credentials to that URL. Unsupported operations/scopes and incomplete lookups are explicit failures. These commands add no mutations or global index.
+`resources` verifies the MCP principal's workspace first. It supports API directory queries for teams, users, labels, custom views (`views`) and releases, plus name matching within returned cycle/status/milestone parent lists. Cycles/statuses require `--scope <team-id>`; milestones require `--scope <project-id>`. `resources view` reads a selected card or metadata row without crawling its links. Attachment UUID reads use `get_attachment`'s URL format, so the caller can delegate content to its normal Read provider. It never forwards credentials to that URL. Unsupported operations/scopes and incomplete lookups are explicit failures. These list/view commands add no mutations or global index.
+
+## Internal resource-provider transport
+
+Provider extensions can read the available approved operation schemas with `linear-axi resources capabilities --workspace <slug>`. Its TOON `capabilities.items` rows contain `name`, JSON-encoded `inputSchema`, and JSON-encoded `annotations`. This is transport metadata, not another agent-facing Linear tool family.
+
+`resources invoke <approved-operation> --workspace <slug> --input-file <local-json-file>` accepts only the fixed 68-operation catalog. It verifies the MCP principal's workspace, validates the input against the advertised JSON Schema, and calls the method once. Unknown methods/fields, invalid types/enums/formats, empty identities and malformed schemas fail before dispatch. Input must be a local regular UTF-8 JSON file of at most 2 MiB; symlinks are refused. Validation never coerces values, fills defaults or drops fields.
+
+The TOON `invocation` receipt has `workspace`, `operation`, `effect`, JSON-encoded `data`, and an optional safe error code. A preflight failure uses the normal CLI error path with a safe `LINEAR_*` message. A read failure is `not-applied`; any mutating failure after dispatch, including a backend error result, is `unknown`. No operation is replayed. Full successful resource data is preserved. Raw failure bodies, credentials and headers are not returned.
+
+The calling provider must obtain target-specific permission for destructive actions and verify saved identities/content. Advertised annotations do not grant approval or change AXI's fixed read/mutation classification. An operation listed by the backend may still be unavailable to that principal. No repo default silently narrows these explicit workspace requests.
 
 ## Private files
 
