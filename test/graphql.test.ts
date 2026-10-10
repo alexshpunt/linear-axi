@@ -80,6 +80,11 @@ test("native issue search uses hard filters, not the deprecated team ranking boo
         pageInfo: { hasNextPage: false, endCursor: null },
         totalCount: 1,
       },
+      candidates: {
+        nodes: [{ id: "issue-uuid" }],
+        pageInfo: { hasNextPage: false, endCursor: null },
+        totalCount: 1,
+      },
     },
     requests,
   );
