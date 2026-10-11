@@ -85,17 +85,71 @@ export async function resourceOperationCommand(args: string[], runtime: Runtime)
       receipt.error = "LINEAR_RESOURCE_FAILED";
     } else {
       receipt.effect = "applied";
-      receipt.data = JSON.stringify(extractData(result));
+      const data = extractData(result);
+      receipt.data = JSON.stringify(
+        operation === "get_issue"
+          ? await enrichIssueEstimate(data, input!, parsed.workspace, runtime)
+          : data,
+      );
       if (receipt.data === undefined) throw new Error("LINEAR_INVALID_RESPONSE");
     }
-  } catch {
+  } catch (error) {
     receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
-    receipt.error = "LINEAR_RESOURCE_FAILED";
+    receipt.error =
+      operation === "get_issue" &&
+      error instanceof Error &&
+      [
+        "LINEAR_GRAPHQL_AUTH_REQUIRED",
+        "LINEAR_PERMISSION_DENIED",
+        "LINEAR_RATE_LIMITED",
+        "LINEAR_GRAPHQL_FAILED",
+        "LINEAR_INVALID_RESPONSE",
+        "LINEAR_IDENTITY_MISMATCH",
+        "LINEAR_INPUT_INVALID",
+      ].includes(error.message)
+        ? error.message
+        : "LINEAR_RESOURCE_FAILED";
     receipt.data = "null";
   }
   return renderToon({ invocation: receipt });
 }
 
+// Native App authorization is independent of MCP. Only enrich correlated issue identities.
+async function enrichIssueEstimate(
+  data: unknown,
+  input: InputRecord,
+  workspace: string,
+  runtime: Runtime,
+): Promise<unknown> {
+  if (!runtime.searchClient?.readIssueEstimate || (object(data) && Object.hasOwn(data, "estimate")))
+    return data;
+  if (!object(data)) throw new Error("LINEAR_INVALID_RESPONSE");
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+  const issueId = data.uuid ?? data.id;
+  const identifier = data.identifier ?? data.id;
+  if (
+    typeof issueId !== "string" ||
+    !uuidPattern.test(issueId) ||
+    typeof identifier !== "string" ||
+    !/^[A-Za-z0-9_]+-[0-9]+$/u.test(identifier)
+  )
+    throw new Error("LINEAR_INVALID_RESPONSE");
+  if (
+    (data.id !== identifier && data.id !== issueId) ||
+    typeof input.id !== "string" ||
+    (input.id !== identifier && input.id.toLowerCase() !== issueId.toLowerCase())
+  )
+    throw new Error("LINEAR_IDENTITY_MISMATCH");
+  const estimate = await runtime.searchClient.readIssueEstimate({ workspace, issueId, identifier });
+  if (estimate.id !== issueId.toLowerCase() || estimate.identifier !== identifier)
+    throw new Error("LINEAR_IDENTITY_MISMATCH");
+  if (
+    estimate.estimate !== null &&
+    (typeof estimate.estimate !== "number" || !Number.isFinite(estimate.estimate))
+  )
+    throw new Error("LINEAR_INVALID_RESPONSE");
+  return { ...data, estimate: estimate.estimate };
+}
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

@@ -13,10 +13,25 @@ import {
   type NativeSearchPage,
 } from "./lib/native-search.ts";
 
+/** MCP issue identity to correlate with the independently authorized native App read. */
+export interface NativeIssueEstimateInput {
+  workspace: string;
+  issueId: string;
+  identifier: string;
+  signal?: AbortSignal;
+}
+/** Verified native issue identity and its actual estimate; null means explicitly unset. */
+export interface NativeIssueEstimate {
+  id: string;
+  identifier: string;
+  estimate: number | null;
+}
 /** Native read-only object search using the configured app authorization. */
 export interface NativeSearchClient {
   searchObjects(input: NativeSearchInput): Promise<NativeSearchPage>;
   listChildren?(input: NativeChildrenInput): Promise<NativeChildrenPage>;
+  /** App actor may differ from MCP; implementations must verify workspace and issue correlation. */
+  readIssueEstimate?(input: NativeIssueEstimateInput): Promise<NativeIssueEstimate>;
 }
 
 export interface GraphqlCommentInput {
@@ -29,6 +44,11 @@ export interface PersonaCommentClient {
   createComment(input: GraphqlCommentInput): Promise<unknown>;
 }
 
+function estimateRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("LINEAR_INVALID_RESPONSE");
+  return value as Record<string, unknown>;
+}
 interface GraphqlResponse {
   data?: { commentCreate?: { success?: boolean; comment?: unknown } };
   errors?: Array<{ message?: string }>;
@@ -67,6 +87,74 @@ export class LinearGraphqlClient implements PersonaCommentClient {
     );
   }
 
+  /**
+   * Fill MCP's omitted estimate using existing App authorization, never inferred defaults.
+   * The App actor can differ from MCP: verify both workspace ownership and issue identity.
+   * Uses a fixed read-only query; failures expose only sanitized codes.
+   */
+  async readIssueEstimate(input: NativeIssueEstimateInput): Promise<NativeIssueEstimate> {
+    if (
+      !/^[A-Za-z0-9_-]+$/u.test(input.workspace) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(input.issueId) ||
+      !/^[A-Za-z0-9_]+-[0-9]+$/u.test(input.identifier)
+    )
+      throw new Error("LINEAR_INPUT_INVALID");
+    try {
+      const signal = AbortSignal.any([
+        AbortSignal.timeout(30_000),
+        ...(input.signal ? [input.signal] : []),
+      ]);
+      const root = estimateRecord(
+        await this.readQuery(
+          {
+            query: `query IssueEstimate($id: String!) {
+          viewer { organization { urlKey } }
+          issue(id: $id) {
+            id identifier estimate
+            team { organization { urlKey } }
+          }
+        }`,
+            variables: { id: input.issueId.toLowerCase() },
+          },
+          signal,
+        ),
+      );
+      const viewerWorkspace = estimateRecord(estimateRecord(root.viewer).organization).urlKey;
+      const issue = estimateRecord(root.issue);
+      const issueWorkspace = estimateRecord(estimateRecord(issue.team).organization).urlKey;
+      if (
+        viewerWorkspace !== input.workspace ||
+        issueWorkspace !== input.workspace ||
+        issue.id !== input.issueId.toLowerCase() ||
+        issue.identifier !== input.identifier
+      )
+        throw new Error("LINEAR_IDENTITY_MISMATCH");
+      if (
+        issue.estimate !== null &&
+        (typeof issue.estimate !== "number" || !Number.isFinite(issue.estimate))
+      )
+        throw new Error("LINEAR_INVALID_RESPONSE");
+      return {
+        id: issue.id as string,
+        identifier: issue.identifier as string,
+        estimate: issue.estimate as number | null,
+      };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        [
+          "LINEAR_GRAPHQL_AUTH_REQUIRED",
+          "LINEAR_PERMISSION_DENIED",
+          "LINEAR_RATE_LIMITED",
+          "LINEAR_GRAPHQL_FAILED",
+          "LINEAR_INVALID_RESPONSE",
+          "LINEAR_IDENTITY_MISMATCH",
+        ].includes(error.message)
+      )
+        throw error;
+      throw new Error("LINEAR_GRAPHQL_FAILED");
+    }
+  }
   private async readQuery(
     request: { query: string; variables: Record<string, unknown> },
     signal?: AbortSignal,
