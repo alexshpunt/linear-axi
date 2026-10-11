@@ -65,8 +65,8 @@ test("each approved operation uses its advertised schema and no operation outsid
   const { runtime, calls } = setup(tools);
   const file = await inputFile(t, { id: "target" });
   const empty = await inputFile(t, {});
-  assert.equal(LINEAR_OPERATIONS.length, 68);
-  assert.equal(new Set(LINEAR_OPERATIONS).size, 68);
+  assert.equal(LINEAR_OPERATIONS.length, 71);
+  assert.equal(new Set(LINEAR_OPERATIONS).size, 71);
   for (const operation of LINEAR_OPERATIONS) {
     const output = await run(
       invocation(operation, operation === "get_workspace" ? empty : file),
@@ -77,7 +77,132 @@ test("each approved operation uses its advertised schema and no operation outsid
     assert.equal(calls.at(-1)?.[0], operation);
   }
   const capabilities = await run(["resources", "capabilities", "--workspace", "example"], runtime);
-  assert.match(capabilities, /items\[68\]/);
+  assert.match(capabilities, /items\[71\]/);
+});
+const customerTools: SchemaTool[] = [
+  {
+    name: "list_customers",
+    inputSchema: {
+      ...emptySchema,
+      properties: {
+        query: { type: "string" },
+        limit: { type: "number", maximum: 250 },
+        includeNeeds: { type: "boolean", default: false },
+      },
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "list_customer_needs",
+    inputSchema: {
+      ...emptySchema,
+      properties: {
+        project: { type: "string" },
+        issue: { type: "string" },
+        limit: { type: "number", maximum: 250 },
+        cursor: { type: "string" },
+      },
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "save_customer_need",
+    inputSchema: {
+      ...emptySchema,
+      properties: {
+        id: { type: "string" },
+        body: { type: "string" },
+        customer: { type: "string" },
+        project: { type: "string" },
+        issue: { type: "string" },
+        priority: { type: "number" },
+        source: { type: "string", format: "uri" },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+];
+
+test("customer directories and request writes expose their schemas without exposing customer administration", async (t) => {
+  const { runtime, calls } = setup([
+    ...customerTools,
+    { name: "save_customer", inputSchema: targetSchema },
+    { name: "delete_customer", inputSchema: targetSchema },
+    { name: "delete_customer_need", inputSchema: targetSchema },
+  ]);
+  const output = await run(["resources", "capabilities", "--workspace", "example"], runtime);
+  for (const { name } of customerTools) assert.match(output, new RegExp(name));
+  assert.doesNotMatch(output, /save_customer,|delete_customer/);
+  calls.length = 0;
+  const file = await inputFile(t, { id: "customer" });
+  for (const name of ["save_customer", "delete_customer", "delete_customer_need"])
+    await assert.rejects(run(invocation(name, file), runtime), /LINEAR_RESOURCE_UNSUPPORTED/);
+  assert.deepEqual(calls, []);
+});
+
+test("customer requests keep their project scope and identity across list, create and link operations", async (t) => {
+  const { runtime, calls } = setup(customerTools);
+  const inputs: Array<[string, Record<string, unknown>]> = [
+    ["list_customers", { query: "Aleksandr", limit: 10 }],
+    ["list_customer_needs", { project: "project", limit: 10, cursor: "next-page" }],
+    [
+      "save_customer_need",
+      { body: "First line\nSecond line", customer: "customer", project: "project", priority: 0 },
+    ],
+    ["save_customer_need", { id: "request", issue: "ENG-1" }],
+  ];
+  for (const [operation, input] of inputs) {
+    const output = await run(invocation(operation, await inputFile(t, input)), runtime);
+    assert.match(output, /effect: applied/);
+    assert.match(output, new RegExp(`operation: ${operation}\\n`));
+    assert.deepEqual(calls.splice(0), [
+      ["get_workspace", {}],
+      [operation, input],
+    ]);
+  }
+});
+
+test("customer request writes refuse wrong workspaces and invalid input before dispatch", async (t) => {
+  const { runtime, calls } = setup(customerTools);
+  const valid = { body: "An idea", customer: "customer", project: "project" };
+  await assert.rejects(
+    run(invocation("save_customer_need", await inputFile(t, valid), "other"), runtime),
+    /LINEAR_IDENTITY_MISMATCH/,
+  );
+  for (const input of [
+    { ...valid, source: "not a URI" },
+    { ...valid, priority: "important" },
+    { ...valid, invented: true },
+    { id: " ", issue: "ENG-1" },
+  ])
+    await assert.rejects(
+      run(invocation("save_customer_need", await inputFile(t, input)), runtime),
+      /LINEAR_INPUT_INVALID/,
+    );
+  assert.ok(calls.every(([name]) => name === "get_workspace"));
+});
+
+test("customer read failures are not applied and lost request writes remain unknown without replay", async (t) => {
+  const { runtime, calls } = setup(customerTools);
+  const original = runtime.client.callTool;
+  runtime.client.callTool = async (name, input) => {
+    if (name === "get_workspace") return original(name, input);
+    calls.push([name, input]);
+    throw new Error("private bearer-value and customer data");
+  };
+  for (const { name } of customerTools) {
+    const input =
+      name === "list_customers"
+        ? {}
+        : name === "list_customer_needs"
+          ? { project: "project" }
+          : { body: "An idea", customer: "customer", project: "project" };
+    const output = await run(invocation(name, await inputFile(t, input)), runtime);
+    assert.match(output, name === "save_customer_need" ? /effect: unknown/ : /effect: not-applied/);
+    assert.match(output, /error: LINEAR_RESOURCE_FAILED/);
+    assert.doesNotMatch(output, /bearer-value|customer data/);
+    assert.equal(calls.filter(([operation]) => operation === name).length, 1);
+  }
 });
 test("nested named objects reject unknown fields even when the published schema omits additionalProperties", async (t) => {
   const schema = {
