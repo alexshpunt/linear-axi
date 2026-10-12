@@ -1,5 +1,11 @@
 import { LinearAppTokenProvider } from "./app-token.ts";
 import {
+  NativeWorkflowClient,
+  type WorkflowCapability,
+  type WorkflowOperation,
+  type WorkflowReceipt,
+} from "./native-workflow.ts";
+import {
   nativeChildrenPage,
   nativeChildrenQuery,
   type NativeChildrenInput,
@@ -26,12 +32,21 @@ export interface NativeIssueEstimate {
   identifier: string;
   estimate: number | null;
 }
-/** Native read-only object search using the configured app authorization. */
+/** Native App search and optional fixed resource helpers using existing authorization. */
 export interface NativeSearchClient {
   searchObjects(input: NativeSearchInput): Promise<NativeSearchPage>;
   listChildren?(input: NativeChildrenInput): Promise<NativeChildrenPage>;
   /** App actor may differ from MCP; implementations must verify workspace and issue correlation. */
   readIssueEstimate?(input: NativeIssueEstimateInput): Promise<NativeIssueEstimate>;
+  /** Local fixed schemas; available only with an independently authorized native workflow client. */
+  workflowCapabilities?(): WorkflowCapability[];
+  /** Verify native ownership and attempt each fixed mutation once; retain unknown target identity. */
+  invokeWorkflow?(
+    operation: WorkflowOperation,
+    input: unknown,
+    workspace: string,
+    signal?: AbortSignal,
+  ): Promise<WorkflowReceipt>;
 }
 
 export interface GraphqlCommentInput {
@@ -54,11 +69,12 @@ interface GraphqlResponse {
   errors?: Array<{ message?: string }>;
 }
 
-/** Creates Linear comments with the configured app persona fields. */
+/** Existing App authorization for persona comments, native reads and fixed workflow saves. */
 export class LinearGraphqlClient implements PersonaCommentClient {
   private readonly endpoint: string;
   private readonly tokenProvider: LinearAppTokenProvider;
   private readonly fetchImpl: typeof fetch;
+  private readonly workflow: NativeWorkflowClient;
 
   constructor({
     endpoint = "https://api.linear.app/graphql",
@@ -72,8 +88,23 @@ export class LinearGraphqlClient implements PersonaCommentClient {
     this.endpoint = endpoint;
     this.tokenProvider = tokenProvider;
     this.fetchImpl = fetchImpl;
+    this.workflow = new NativeWorkflowClient({ endpoint, tokenProvider, fetchImpl });
   }
 
+  /** Publish the local fixed workflow schemas, not untrusted server-defined write operations. */
+  workflowCapabilities(): WorkflowCapability[] {
+    return this.workflow.capabilities();
+  }
+
+  /** Use existing App authorization for a verified workflow read or a single save attempt. */
+  invokeWorkflow(
+    operation: WorkflowOperation,
+    input: unknown,
+    workspace: string,
+    signal?: AbortSignal,
+  ): Promise<WorkflowReceipt> {
+    return this.workflow.invoke(operation, input, workspace, signal);
+  }
   /** Return bounded native identities; never expose response bodies or bearer tokens in errors. */
   async searchObjects(input: NativeSearchInput): Promise<NativeSearchPage> {
     return nativeSearchPage(await this.readQuery(nativeSearchQuery(input), input.signal), input);

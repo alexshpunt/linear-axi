@@ -10,7 +10,10 @@ import { renderToon } from "../format.ts";
 import { extractData } from "../lib/mcp-tools.ts";
 import { isLinearOperation, isReadOnlyOperation } from "../lib/operation-catalog.ts";
 import type { LinearOperation } from "../lib/operation-catalog.ts";
+import { WORKFLOW_OPERATIONS, type WorkflowOperation } from "../native-workflow.ts";
 import type { InputRecord, McpTool, Runtime } from "../types.ts";
+
+const nativeOperations = new Set<string>(WORKFLOW_OPERATIONS);
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 interface AvailableOperation extends McpTool {
@@ -25,6 +28,8 @@ export interface OperationReceipt {
   effect: OperationEffect;
   data: string;
   error?: string;
+  /** Generated create UUID or existing target UUID, retained after an uncertain save. */
+  targetId?: string;
 }
 
 /** Internal provider transport only; it does not register another agent tool family. */
@@ -78,6 +83,30 @@ export async function resourceOperationCommand(args: string[], runtime: Runtime)
     effect: "not-applied",
     data: "null",
   };
+  if (nativeOperations.has(operation)) {
+    try {
+      const native = await runtime.searchClient!.invokeWorkflow!(
+        operation as WorkflowOperation,
+        input!,
+        parsed.workspace,
+      );
+      if (!["applied", "not-applied", "unknown"].includes(native.effect))
+        throw new Error("LINEAR_INVALID_RESPONSE");
+      receipt.effect = native.effect;
+      receipt.data = JSON.stringify(native.data);
+      if (receipt.data === undefined) throw new Error("LINEAR_INVALID_RESPONSE");
+      if (native.targetId) receipt.targetId = native.targetId;
+      if (native.error)
+        receipt.error = /^LINEAR_[A-Z_]+$/u.test(native.error)
+          ? native.error
+          : "LINEAR_RESOURCE_FAILED";
+    } catch {
+      receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
+      receipt.data = "null";
+      receipt.error = "LINEAR_RESOURCE_FAILED";
+    }
+    return renderToon({ invocation: receipt });
+  }
   try {
     const result = await runtime.client.callTool(operation, input!);
     if (result?.isError) {
@@ -164,7 +193,7 @@ async function availableOperations(runtime: Runtime): Promise<AvailableOperation
   const available: AvailableOperation[] = [];
   const seen = new Set<string>();
   for (const tool of tools) {
-    if (!isLinearOperation(tool.name)) continue;
+    if (!isLinearOperation(tool.name) || nativeOperations.has(tool.name)) continue;
     const candidate = tool as Partial<AvailableOperation>;
     if (seen.has(tool.name) || !object(candidate.inputSchema))
       throw new Error("LINEAR_SCHEMA_INVALID");
@@ -172,6 +201,14 @@ async function availableOperations(runtime: Runtime): Promise<AvailableOperation
       throw new Error("LINEAR_SCHEMA_INVALID");
     available.push(candidate as AvailableOperation);
     seen.add(tool.name);
+  }
+  if (runtime.searchClient?.workflowCapabilities && runtime.searchClient.invokeWorkflow) {
+    for (const tool of runtime.searchClient.workflowCapabilities()) {
+      if (!nativeOperations.has(tool.name) || !object(tool.inputSchema) || seen.has(tool.name))
+        throw new Error("LINEAR_SCHEMA_INVALID");
+      available.push(tool);
+      seen.add(tool.name);
+    }
   }
   return available.sort((a, b) => a.name.localeCompare(b.name));
 }
