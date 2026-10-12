@@ -6,6 +6,11 @@ import path from "node:path";
 import { run } from "../src/cli.ts";
 import type { Runtime } from "../src/types.ts";
 import { LINEAR_OPERATIONS } from "../src/lib/operation-catalog.ts";
+import { WORKFLOW_OPERATIONS } from "../src/native-workflow.ts";
+
+const mcpOperations = LINEAR_OPERATIONS.filter(
+  (name) => !new Set<string>(WORKFLOW_OPERATIONS).has(name),
+);
 
 interface SchemaTool {
   name: string;
@@ -58,16 +63,16 @@ function invocation(operation: string, file: string, workspace = "example") {
 }
 
 test("each approved operation uses its advertised schema and no operation outside the catalog is callable", async (t) => {
-  const tools = LINEAR_OPERATIONS.map((name) => ({
+  const tools = mcpOperations.map((name) => ({
     name,
     inputSchema: name === "get_workspace" ? emptySchema : targetSchema,
   }));
   const { runtime, calls } = setup(tools);
   const file = await inputFile(t, { id: "target" });
   const empty = await inputFile(t, {});
-  assert.equal(LINEAR_OPERATIONS.length, 71);
-  assert.equal(new Set(LINEAR_OPERATIONS).size, 71);
-  for (const operation of LINEAR_OPERATIONS) {
+  assert.equal(LINEAR_OPERATIONS.length, 76);
+  assert.equal(new Set(LINEAR_OPERATIONS).size, 76);
+  for (const operation of mcpOperations) {
     const output = await run(
       invocation(operation, operation === "get_workspace" ? empty : file),
       runtime,
