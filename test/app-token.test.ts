@@ -58,6 +58,72 @@ test("operator scope config is used only when environment does not override it",
   }
 });
 
+test("assignable App scope is exchanged exactly and retained through cache reuse and renewal", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "linear-axi-assignable-"));
+  try {
+    const scopePath = join(dir, "app-scope.json");
+    const scope = "read,write,comments:create,app:assignable";
+    await writeFile(scopePath, JSON.stringify({ scope }));
+    const scopes: string[] = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = new URLSearchParams(init?.body as string);
+      assert.equal(body.get("grant_type"), "client_credentials");
+      scopes.push(body.get("scope")!);
+      return new Response(
+        JSON.stringify({ access_token: "fixture-token-" + scopes.length, expires_in: 3600 }),
+      );
+    };
+    const options = {
+      scopePath,
+      cachePath: join(dir, "token.json"),
+      fetchImpl,
+      env: { LINEAR_AXI_CLIENT_ID: "fixture-client", LINEAR_AXI_CLIENT_SECRET: "fixture-secret" },
+    };
+    assert.equal(await new LinearAppTokenProvider(options).getToken(), "fixture-token-1");
+    assert.equal(await new LinearAppTokenProvider(options).getToken(), "fixture-token-1");
+    assert.deepEqual(scopes, [scope]);
+    assert.equal(await new LinearAppTokenProvider(options).getToken(true), "fixture-token-2");
+    await writeFile(
+      options.cachePath,
+      JSON.stringify({ accessToken: "expired-fixture-token", expiresAt: 0 }),
+    );
+    assert.equal(await new LinearAppTokenProvider(options).getToken(), "fixture-token-3");
+    assert.deepEqual(scopes, [scope, scope, scope]);
+    assert.equal((await stat(options.cachePath)).mode & 0o777, 0o600);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("assignability does not permit admin, unknown App scopes or malformed scope combinations", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "linear-axi-assignable-"));
+  try {
+    const scopePath = join(dir, "app-scope.json");
+    let calls = 0;
+    const provider = new LinearAppTokenProvider({
+      scopePath,
+      cachePath: join(dir, "token.json"),
+      env: { LINEAR_AXI_CLIENT_ID: "fixture-client", LINEAR_AXI_CLIENT_SECRET: "fixture-secret" },
+      fetchImpl: async () => {
+        calls++;
+        return new Response(JSON.stringify({ access_token: "fixture-token", expires_in: 3600 }));
+      },
+    });
+    for (const scope of [
+      "read,write,comments:create,app:assignable,admin",
+      "read,write,comments:create,app:assignable,app:unknown",
+      "read,write,app:assignable,app:assignable",
+      "read,write, app:assignable",
+      "read,write,app:assignable,",
+    ]) {
+      await writeFile(scopePath, JSON.stringify({ scope }));
+      await assert.rejects(provider.getToken(true), /LINEAR_INVALID_APP_SCOPE_CONFIG/);
+    }
+    assert.equal(calls, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test("missing scope config preserves defaults and malformed config cannot trigger a token exchange", async () => {
   const dir = await mkdtemp(join(tmpdir(), "linear-axi-scope-"));
   try {
