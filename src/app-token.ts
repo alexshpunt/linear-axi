@@ -107,7 +107,14 @@ export class LinearAppTokenProvider {
       new Set(names).size !== names.length ||
       names.some(
         (name) =>
-          !["read", "write", "issues:create", "comments:create", "app:assignable"].includes(name),
+          ![
+            "read",
+            "write",
+            "issues:create",
+            "comments:create",
+            "app:assignable",
+            "webhook",
+          ].includes(name),
       )
     )
       throw new Error("LINEAR_INVALID_APP_SCOPE_CONFIG");
