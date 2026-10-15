@@ -95,6 +95,54 @@ test("assignable App scope is exchanged exactly and retained through cache reuse
   }
 });
 
+test("webhook App scope is exchanged unchanged without broadening validation or bypassing cache", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "linear-axi-webhook-"));
+  try {
+    const scopePath = join(dir, "app-scope.json");
+    const scope = "read,write,comments:create,app:assignable,webhook";
+    await writeFile(scopePath, JSON.stringify({ scope }));
+    const scopes: string[] = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = new URLSearchParams(init?.body as string);
+      assert.equal(body.get("grant_type"), "client_credentials");
+      scopes.push(body.get("scope")!);
+      return new Response(
+        JSON.stringify({ access_token: "fixture-token-" + scopes.length, expires_in: 3600 }),
+      );
+    };
+    const options = {
+      scopePath,
+      cachePath: join(dir, "token.json"),
+      fetchImpl,
+      env: { LINEAR_AXI_CLIENT_ID: "fixture-client", LINEAR_AXI_CLIENT_SECRET: "fixture-secret" },
+    };
+    assert.equal(await new LinearAppTokenProvider(options).getToken(), "fixture-token-1");
+    assert.equal(await new LinearAppTokenProvider(options).getToken(), "fixture-token-1");
+    assert.deepEqual(scopes, [scope]);
+    assert.equal(await new LinearAppTokenProvider(options).getToken(true), "fixture-token-2");
+    assert.deepEqual(scopes, [scope, scope]);
+    await new LinearAppTokenProvider({
+      ...options,
+      env: { ...options.env, LINEAR_AXI_TOKEN_SCOPE: "read" },
+    }).getToken(true);
+    assert.deepEqual(scopes, [scope, scope, "read"]);
+    for (const invalid of [
+      `${scope},admin`,
+      `${scope},app:unknown`,
+      `${scope},webhook`,
+      "read,write,comments:create,app:assignable, webhook",
+    ]) {
+      await writeFile(scopePath, JSON.stringify({ scope: invalid }));
+      await assert.rejects(
+        new LinearAppTokenProvider(options).getToken(true),
+        /LINEAR_INVALID_APP_SCOPE_CONFIG/,
+      );
+    }
+    assert.equal(scopes.length, 3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test("assignability does not permit admin, unknown App scopes or malformed scope combinations", async () => {
   const dir = await mkdtemp(join(tmpdir(), "linear-axi-assignable-"));
   try {
