@@ -187,7 +187,7 @@ test("native operations still require MCP workspace preflight and usable local s
   const { value, calls } = runtime(native, "other");
   await assert.rejects(
     command(t, "save_workflow_skill", { teamId, title: "Title", body: "Body" }, value),
-    /LINEAR_IDENTITY_MISMATCH/,
+    /LINEAR_WORKSPACE_IDENTITY_MISMATCH/,
   );
   assert.deepEqual(calls, ["get_workspace"]);
   assert.deepEqual(requests, []);

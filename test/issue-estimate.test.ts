@@ -238,7 +238,10 @@ test("resource read refuses failed native enrichment instead of confirming guess
   ] as const) {
     const output = await invoke(t, { id: "LPT-755", uuid: id }, native);
     assert.match(output, /effect: not-applied/);
-    assert.match(output, new RegExp(`error: ${error}`));
+    assert.match(
+      output,
+      new RegExp(`error: LINEAR_ISSUE_ENRICHMENT_${error.slice("LINEAR_".length)}`),
+    );
     assert.match(output, /data: "null"/);
   }
 });

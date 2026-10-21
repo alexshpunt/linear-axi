@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { run } from "../src/cli.ts";
+import { formatError, run } from "../src/cli.ts";
 import type { Runtime } from "../src/types.ts";
 import { LINEAR_OPERATIONS } from "../src/lib/operation-catalog.ts";
 import { WORKFLOW_OPERATIONS } from "../src/native-workflow.ts";
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 
 const mcpOperations = LINEAR_OPERATIONS.filter(
   (name) => !new Set<string>(WORKFLOW_OPERATIONS).has(name),
@@ -62,6 +64,36 @@ function invocation(operation: string, file: string, workspace = "example") {
   return ["resources", "invoke", operation, "--workspace", workspace, "--input-file", file];
 }
 
+test("preflight CLI failures explain the stage and cause instead of suggesting an unrelated login", async () => {
+  const { runtime } = setup([]);
+  runtime.client.listTools = async () => {
+    throw new StreamableHTTPError(429, "private response body");
+  };
+  let caught: unknown;
+  try {
+    await run(["resources", "capabilities", "--workspace", "example"], runtime);
+  } catch (error) {
+    caught = error;
+  }
+  const output = formatError(caught).output;
+  assert.match(output, /fetching the available operations/);
+  assert.match(output, /rate-limited/);
+  assert.doesNotMatch(output, /auth login|private response body/);
+});
+
+test("failed read receipts carry a plain-English diagnosis beside their safe error code", async (t) => {
+  const { runtime } = setup([{ name: "get_issue", inputSchema: targetSchema }]);
+  const original = runtime.client.callTool;
+  runtime.client.callTool = async (name, input) => {
+    if (name === "get_workspace") return original(name, input);
+    throw new StreamableHTTPError(429, "private response body");
+  };
+  const output = await run(invocation("get_issue", await inputFile(t, { id: "ENG-1" })), runtime);
+  assert.match(output, /LINEAR_OPERATION_RATE_LIMITED/);
+  assert.match(output, /diagnosis: .*requesting the resource/);
+  assert.match(output, /rate-limited/);
+  assert.doesNotMatch(output, /private response body/);
+});
 test("each approved operation uses its advertised schema and no operation outside the catalog is callable", async (t) => {
   const tools = mcpOperations.map((name) => ({
     name,
@@ -83,6 +115,192 @@ test("each approved operation uses its advertised schema and no operation outsid
   }
   const capabilities = await run(["resources", "capabilities", "--workspace", "example"], runtime);
   assert.match(capabilities, /items\[71\]/);
+});
+test("capability discovery preserves recognized authorization failures before any request", async () => {
+  const { runtime, calls } = setup([]);
+  let attempts = 0;
+  runtime.client.listTools = async () => {
+    attempts++;
+    throw new UnauthorizedError("private token and authorization URL");
+  };
+  await assert.rejects(
+    run(["resources", "capabilities", "--workspace", "example"], runtime),
+    /^Error: LINEAR_CAPABILITIES_AUTH_REQUIRED$/,
+  );
+  assert.equal(attempts, 1);
+  assert.deepEqual(calls, []);
+});
+
+test("workspace failures identify their stage without invoking the requested read", async (t) => {
+  for (const [status, reason] of [
+    [401, "AUTH_REQUIRED"],
+    [403, "PERMISSION_DENIED"],
+    [429, "RATE_LIMITED"],
+  ] as const) {
+    const { runtime, calls } = setup([{ name: "get_issue", inputSchema: targetSchema }]);
+    runtime.client.callTool = async (name, input) => {
+      calls.push([name, input]);
+      throw new StreamableHTTPError(status, "private response and bearer-value");
+    };
+    await assert.rejects(
+      run(invocation("get_issue", await inputFile(t, { id: "ENG-1" })), runtime),
+      new RegExp(`^Error: LINEAR_WORKSPACE_${reason}$`),
+    );
+    assert.deepEqual(calls, [["get_workspace", {}]]);
+  }
+});
+
+test("read failures use structured causes without exposing private messages or replaying", async (t) => {
+  const cases: Array<[unknown, string]> = [
+    [new StreamableHTTPError(403, "private forbidden response"), "PERMISSION_DENIED"],
+    [new StreamableHTTPError(429, "private rate response"), "RATE_LIMITED"],
+    [
+      new Error("private fetch failure", {
+        cause: Object.assign(new Error("private host"), { code: "ECONNRESET" }),
+      }),
+      "CONNECTION_FAILED",
+    ],
+    [new DOMException("private deadline", "TimeoutError"), "TIMEOUT"],
+    [new DOMException("private cancellation", "AbortError"), "CANCELLED"],
+    [new Error("private unauthorized 401, forbidden 403 and timeout"), "UNKNOWN"],
+    [
+      Object.assign(new Error("private HTTP-shaped failure"), { status: 403, code: 403 }),
+      "UNKNOWN",
+    ],
+    [{ status: 401, message: "private HTTP-shaped object" }, "UNKNOWN"],
+  ];
+  for (const [failure, reason] of cases) {
+    const { runtime, calls } = setup([{ name: "get_issue", inputSchema: targetSchema }]);
+    const original = runtime.client.callTool;
+    runtime.client.callTool = async (name, input) => {
+      if (name === "get_workspace") return original(name, input);
+      calls.push([name, input]);
+      throw failure;
+    };
+    const output = await run(invocation("get_issue", await inputFile(t, { id: "ENG-1" })), runtime);
+    assert.match(output, new RegExp(`error: LINEAR_OPERATION_${reason}`));
+    assert.match(output, /effect: not-applied/);
+    assert.match(output, /data: "null"/);
+    assert.doesNotMatch(output, /private|bearer-value/);
+    assert.equal(calls.filter(([name]) => name === "get_issue").length, 1);
+  }
+});
+
+test("an isError result reports backend rejection without interpreting its private body", async (t) => {
+  const { runtime, calls } = setup([{ name: "get_issue", inputSchema: targetSchema }]);
+  const original = runtime.client.callTool;
+  runtime.client.callTool = async (name, input) => {
+    if (name === "get_workspace") return original(name, input);
+    calls.push([name, input]);
+    return {
+      isError: true,
+      content: [{ type: "text", text: "private unauthorized 401 and permission denied" }],
+    };
+  };
+  const output = await run(invocation("get_issue", await inputFile(t, { id: "ENG-1" })), runtime);
+  assert.match(output, /error: LINEAR_OPERATION_BACKEND_REJECTED/);
+  assert.match(output, /effect: not-applied/);
+  assert.doesNotMatch(output, /private|AUTH_REQUIRED|PERMISSION_DENIED/);
+  assert.equal(calls.filter(([name]) => name === "get_issue").length, 1);
+});
+
+test("issue enrichment failures remain distinct from successful MCP reads", async (t) => {
+  const { runtime, calls } = setup([{ name: "get_issue", inputSchema: targetSchema }]);
+  const original = runtime.client.callTool;
+  runtime.client.callTool = async (name, input) => {
+    if (name === "get_workspace") return original(name, input);
+    calls.push([name, input]);
+    return { structuredContent: { id: "ENG-1", uuid: "00000000-0000-4000-8000-000000000001" } };
+  };
+  let enrichments = 0;
+  runtime.searchClient = {
+    readIssueEstimate: async () => {
+      enrichments++;
+      throw new Error("LINEAR_PERMISSION_DENIED");
+    },
+  } as unknown as Runtime["searchClient"];
+  const output = await run(invocation("get_issue", await inputFile(t, { id: "ENG-1" })), runtime);
+  assert.match(output, /error: LINEAR_ISSUE_ENRICHMENT_PERMISSION_DENIED/);
+  assert.match(output, /effect: not-applied/);
+  assert.match(output, /data: "null"/);
+  assert.equal(enrichments, 1);
+  assert.equal(calls.filter(([name]) => name === "get_issue").length, 1);
+});
+
+test("lost mutation responses keep unknown effects even for recognized safe causes", async (t) => {
+  const { runtime, calls } = setup([{ name: "save_issue", inputSchema: targetSchema }]);
+  const original = runtime.client.callTool;
+  runtime.client.callTool = async (name, input) => {
+    if (name === "get_workspace") return original(name, input);
+    calls.push([name, input]);
+    throw new StreamableHTTPError(429, "private rate response");
+  };
+  const output = await run(invocation("save_issue", await inputFile(t, { id: "ENG-1" })), runtime);
+  assert.match(output, /error: LINEAR_OPERATION_RATE_LIMITED/);
+  assert.match(output, /effect: unknown/);
+  assert.doesNotMatch(output, /private/);
+  assert.equal(calls.filter(([name]) => name === "save_issue").length, 1);
+});
+
+test("native workflow failures retain effect and correlation identity without leaking error data", async (t) => {
+  const targetId = "00000000-0000-4000-8000-000000000001";
+  for (const [operation, effect, error, expectedEffect, reason] of [
+    [
+      "get_workflow_skill",
+      "applied",
+      "LINEAR_PERMISSION_DENIED",
+      "not-applied",
+      "PERMISSION_DENIED",
+    ],
+    [
+      "save_workflow_skill",
+      "not-applied",
+      "LINEAR_GRAPHQL_AUTH_REQUIRED",
+      "not-applied",
+      "AUTH_REQUIRED",
+    ],
+    ["save_workflow_skill", "unknown", "private native failure", "unknown", "UNKNOWN"],
+    ["save_workflow_skill", "applied", "LINEAR_INVALID_RESPONSE", "applied", "INVALID_RESPONSE"],
+  ] as const) {
+    const { runtime, calls } = setup([]);
+    let attempts = 0;
+    runtime.searchClient = {
+      workflowCapabilities: () => [{ name: operation, inputSchema: targetSchema }],
+      invokeWorkflow: async () => {
+        attempts++;
+        return { effect, data: { private: "native response body" }, error, targetId };
+      },
+    } as unknown as Runtime["searchClient"];
+    const output = await run(invocation(operation, await inputFile(t, { id: targetId })), runtime);
+    assert.match(output, new RegExp(`error: LINEAR_OPERATION_${reason}`));
+    assert.match(output, new RegExp(`effect: ${expectedEffect}`));
+    assert.match(output, /data: "null"/);
+    assert.match(output, new RegExp(`targetId: ${targetId}`));
+    assert.doesNotMatch(output, /private|native response body/);
+    assert.equal(attempts, 1);
+    assert.deepEqual(calls, [["get_workspace", {}]]);
+  }
+});
+
+test("malformed native acknowledgements keep known correlation identity and are never replayed", async (t) => {
+  const targetId = "00000000-0000-4000-8000-000000000001";
+  const { runtime } = setup([]);
+  let attempts = 0;
+  runtime.searchClient = {
+    workflowCapabilities: () => [{ name: "save_workflow_skill", inputSchema: targetSchema }],
+    invokeWorkflow: async () => {
+      attempts++;
+      return { effect: "applied", data: undefined, targetId };
+    },
+  } as unknown as Runtime["searchClient"];
+  const output = await run(
+    invocation("save_workflow_skill", await inputFile(t, { id: targetId })),
+    runtime,
+  );
+  assert.match(output, /error: LINEAR_OPERATION_INVALID_RESPONSE/);
+  assert.match(output, /effect: unknown/);
+  assert.match(output, new RegExp(`targetId: ${targetId}`));
+  assert.equal(attempts, 1);
 });
 const customerTools: SchemaTool[] = [
   {
@@ -172,7 +390,7 @@ test("customer request writes refuse wrong workspaces and invalid input before d
   const valid = { body: "An idea", customer: "customer", project: "project" };
   await assert.rejects(
     run(invocation("save_customer_need", await inputFile(t, valid), "other"), runtime),
-    /LINEAR_IDENTITY_MISMATCH/,
+    /LINEAR_WORKSPACE_IDENTITY_MISMATCH/,
   );
   for (const input of [
     { ...valid, source: "not a URI" },
@@ -204,7 +422,7 @@ test("customer read failures are not applied and lost request writes remain unkn
           : { body: "An idea", customer: "customer", project: "project" };
     const output = await run(invocation(name, await inputFile(t, input)), runtime);
     assert.match(output, name === "save_customer_need" ? /effect: unknown/ : /effect: not-applied/);
-    assert.match(output, /error: LINEAR_RESOURCE_FAILED/);
+    assert.match(output, /error: LINEAR_OPERATION_UNKNOWN/);
     assert.doesNotMatch(output, /bearer-value|customer data/);
     assert.equal(calls.filter(([operation]) => operation === name).length, 1);
   }
@@ -331,7 +549,7 @@ test("wrong workspace, missing methods and unapproved operations never dispatch 
   const { runtime, calls } = setup([{ name: "save_issue", inputSchema: targetSchema }]);
   await assert.rejects(
     () => run(invocation("save_issue", file, "other"), runtime),
-    /LINEAR_IDENTITY_MISMATCH/,
+    /LINEAR_WORKSPACE_IDENTITY_MISMATCH/,
   );
   await assert.rejects(
     () => run(invocation("merge_diff", file), runtime),
@@ -373,7 +591,7 @@ test("mutating lost acknowledgement is unknown and never replayed or leaked", as
   };
   const output = await run(invocation("merge_diff", await inputFile(t, { id: "diff" })), runtime);
   assert.match(output, /effect: unknown/);
-  assert.match(output, /error: LINEAR_RESOURCE_FAILED/);
+  assert.match(output, /error: LINEAR_OPERATION_UNKNOWN/);
   assert.doesNotMatch(output, /bearer-value|raw backend/);
   assert.equal(calls.filter(([name]) => name === "merge_diff").length, 1);
 });
@@ -394,7 +612,12 @@ test("read failure and explicit backend refusal are safe receipts without privat
   for (const name of ["get_diff", "save_issue"]) {
     const output = await run(invocation(name, file), runtime);
     assert.match(output, name === "get_diff" ? /effect: not-applied/ : /effect: unknown/);
-    assert.match(output, /error: LINEAR_RESOURCE_FAILED/);
+    assert.match(
+      output,
+      name === "get_diff"
+        ? /error: LINEAR_OPERATION_UNKNOWN/
+        : /error: LINEAR_OPERATION_BACKEND_REJECTED/,
+    );
     assert.doesNotMatch(output, /private/);
   }
 });
@@ -406,7 +629,7 @@ test("malformed schemas and too-large input files fail before transport calls", 
   const input = await inputFile(t, { id: "one" });
   await assert.rejects(
     () => run(invocation("save_issue", input), runtime),
-    /LINEAR_SCHEMA_INVALID/,
+    /LINEAR_CAPABILITIES_INVALID_RESPONSE/,
   );
   assert.ok(calls.every(([name]) => name === "get_workspace"));
   calls.length = 0;
