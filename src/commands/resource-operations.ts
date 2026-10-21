@@ -8,6 +8,11 @@ import type { FormatsPlugin } from "ajv-formats";
 import { parseFlags, usage } from "../args.ts";
 import { renderToon } from "../format.ts";
 import { extractData } from "../lib/mcp-tools.ts";
+import {
+  ResourceOperationFailure,
+  resourceOperationFailure,
+  resourceFailureDescription,
+} from "../lib/resource-failure.ts";
 import { isLinearOperation, isReadOnlyOperation } from "../lib/operation-catalog.ts";
 import type { LinearOperation } from "../lib/operation-catalog.ts";
 import { WORKFLOW_OPERATIONS, type WorkflowOperation } from "../native-workflow.ts";
@@ -58,8 +63,17 @@ export async function resourceOperationCommand(args: string[], runtime: Runtime)
   // Bounded local input is checked before even a read-only network call.
   const input =
     action === "invoke" ? await readInput(parsed["input-file"], runtime.cwd) : undefined;
-  const available = await availableOperations(runtime);
-  await verifyWorkspace(runtime, parsed.workspace);
+  let available: AvailableOperation[];
+  try {
+    available = await availableOperations(runtime);
+  } catch (error) {
+    throw resourceOperationFailure("CAPABILITIES", error);
+  }
+  try {
+    await verifyWorkspace(runtime, parsed.workspace);
+  } catch (error) {
+    throw resourceOperationFailure("WORKSPACE", error);
+  }
   if (action === "capabilities") {
     return renderToon({
       capabilities: {
@@ -76,7 +90,13 @@ export async function resourceOperationCommand(args: string[], runtime: Runtime)
   }
   const tool = available.find((tool) => tool.name === operation);
   if (!tool) throw new Error("LINEAR_RESOURCE_UNSUPPORTED");
-  validateInput(tool.inputSchema, input!);
+  try {
+    validateInput(tool.inputSchema, input!);
+  } catch (error) {
+    if (error instanceof Error && error.message === "LINEAR_SCHEMA_INVALID")
+      throw resourceOperationFailure("CAPABILITIES", error);
+    throw error;
+  }
   const receipt: OperationReceipt = {
     workspace: parsed.workspace,
     operation: operation as LinearOperation,
@@ -93,56 +113,51 @@ export async function resourceOperationCommand(args: string[], runtime: Runtime)
       if (!["applied", "not-applied", "unknown"].includes(native.effect))
         throw new Error("LINEAR_INVALID_RESPONSE");
       receipt.effect = native.effect;
+      if (native.targetId) receipt.targetId = native.targetId;
       receipt.data = JSON.stringify(native.data);
       if (receipt.data === undefined) throw new Error("LINEAR_INVALID_RESPONSE");
-      if (native.targetId) receipt.targetId = native.targetId;
-      if (native.error)
-        receipt.error = /^LINEAR_[A-Z_]+$/u.test(native.error)
-          ? native.error
-          : "LINEAR_RESOURCE_FAILED";
-    } catch {
+      if (native.error !== undefined) {
+        receipt.error = resourceOperationFailure("OPERATION", new Error(native.error)).message;
+        receipt.data = "null";
+        if (isReadOnlyOperation(receipt.operation)) receipt.effect = "not-applied";
+      }
+    } catch (error) {
       receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
       receipt.data = "null";
-      receipt.error = "LINEAR_RESOURCE_FAILED";
+      receipt.error = resourceOperationFailure("OPERATION", error).message;
     }
-    return renderToon({ invocation: receipt });
+    return renderOperationReceipt(receipt);
   }
   try {
     const result = await runtime.client.callTool(operation, input!);
     if (result?.isError) {
       receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
-      receipt.error = "LINEAR_RESOURCE_FAILED";
+      receipt.error = new ResourceOperationFailure("OPERATION", "BACKEND_REJECTED").message;
     } else {
       receipt.effect = "applied";
-      const data = extractData(result);
-      receipt.data = JSON.stringify(
-        operation === "get_issue"
-          ? await enrichIssueEstimate(data, input!, parsed.workspace, runtime)
-          : data,
-      );
+      let data = extractData(result);
+      if (operation === "get_issue") {
+        try {
+          data = await enrichIssueEstimate(data, input!, parsed.workspace, runtime);
+        } catch (error) {
+          throw resourceOperationFailure("ISSUE_ENRICHMENT", error);
+        }
+      }
+      receipt.data = JSON.stringify(data);
       if (receipt.data === undefined) throw new Error("LINEAR_INVALID_RESPONSE");
     }
   } catch (error) {
     receipt.effect = isReadOnlyOperation(receipt.operation) ? "not-applied" : "unknown";
-    receipt.error =
-      operation === "get_issue" &&
-      error instanceof Error &&
-      [
-        "LINEAR_GRAPHQL_AUTH_REQUIRED",
-        "LINEAR_PERMISSION_DENIED",
-        "LINEAR_RATE_LIMITED",
-        "LINEAR_GRAPHQL_FAILED",
-        "LINEAR_INVALID_RESPONSE",
-        "LINEAR_IDENTITY_MISMATCH",
-        "LINEAR_INPUT_INVALID",
-      ].includes(error.message)
-        ? error.message
-        : "LINEAR_RESOURCE_FAILED";
+    receipt.error = resourceOperationFailure("OPERATION", error).message;
     receipt.data = "null";
   }
-  return renderToon({ invocation: receipt });
+  return renderOperationReceipt(receipt);
 }
 
+function renderOperationReceipt(receipt: OperationReceipt): string {
+  const diagnosis = receipt.error && resourceFailureDescription(receipt.error);
+  return renderToon({ invocation: receipt, ...(diagnosis ? { diagnosis } : {}) });
+}
 // Native App authorization is independent of MCP. Only enrich correlated issue identities.
 async function enrichIssueEstimate(
   data: unknown,
@@ -184,12 +199,8 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 async function availableOperations(runtime: Runtime): Promise<AvailableOperation[]> {
-  let tools: McpTool[];
-  try {
-    tools = await runtime.client.listTools();
-  } catch {
-    throw new Error("LINEAR_RESOURCE_FAILED");
-  }
+  const tools = await runtime.client.listTools();
+  if (!Array.isArray(tools)) throw new Error("LINEAR_INVALID_RESPONSE");
   const available: AvailableOperation[] = [];
   const seen = new Set<string>();
   for (const tool of tools) {
@@ -214,16 +225,12 @@ async function availableOperations(runtime: Runtime): Promise<AvailableOperation
 }
 
 async function verifyWorkspace(runtime: Runtime, workspace: string): Promise<void> {
-  let result;
-  try {
-    result = await runtime.client.callTool("get_workspace", {});
-  } catch {
-    throw new Error("LINEAR_RESOURCE_FAILED");
-  }
-  if (result?.isError) throw new Error("LINEAR_RESOURCE_FAILED");
+  const result = await runtime.client.callTool("get_workspace", {});
+  if (result?.isError) throw new ResourceOperationFailure("WORKSPACE", "BACKEND_REJECTED");
   const value = extractData(result);
-  if (!object(value) || value.url !== `https://linear.app/${workspace}`)
-    throw new Error("LINEAR_IDENTITY_MISMATCH");
+  if (!object(value)) throw new ResourceOperationFailure("WORKSPACE", "INVALID_RESPONSE");
+  if (value.url !== `https://linear.app/${workspace}`)
+    throw new ResourceOperationFailure("WORKSPACE", "IDENTITY_MISMATCH");
 }
 
 async function readInput(filename: unknown, cwd: string): Promise<InputRecord> {
