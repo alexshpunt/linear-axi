@@ -119,6 +119,7 @@ void test("the actual CLI emits safe JSON errors and a logout tombstone override
     HOME: directory,
     PI_CODING_AGENT_DIR: directory,
     LINEAR_AXI_CONNECTION_FILE: join(directory, "connection.json"),
+    LINEAR_AXI_HOST: "test",
     LINEAR_AXI_MCP_TOKEN: "ambient-cli-fixture",
   };
   try {
@@ -197,6 +198,7 @@ async function fixture() {
   const env = {
     LINEAR_AXI_OAUTH_REDIRECT_URI: `http://127.0.0.1:${port}/oauth/callback`,
     LINEAR_AXI_CONNECTION_FILE: join(directory, "connection.json"),
+    LINEAR_AXI_HOST: "test",
     LINEAR_AXI_OAUTH_CLIENT_ID: "fixture-public-client",
     LINEAR_AXI_MCP_TOKEN: "ambient-fixture-token",
   };

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { asRecord, isUnknownArray } from "./types.ts";
+import { gitCommonDirectory } from "./lib/repo-project.ts";
+import { asRecord, isRecord, isUnknownArray } from "./types.ts";
 import {
   ManagedConnection,
   MAX_CONNECTION_STORE_BYTES,
@@ -115,6 +116,29 @@ function decodeCatalog(value: unknown): Catalog {
     legacyRetired: catalog.legacyRetired,
   };
 }
+/** The account of each repository, by its shared Git directory. */
+interface ProjectAccounts {
+  version: 1;
+  projects: Record<string, string>;
+}
+function decodeProjectAccounts(value: unknown): ProjectAccounts {
+  if (value === undefined) return { version: 1, projects: {} };
+  const projects = asRecord(value)?.projects;
+  if (asRecord(value)?.version !== 1 || !isRecord(projects)) fail("LINEAR_AUTH_STORE_INVALID");
+  return {
+    version: 1,
+    projects: Object.fromEntries(
+      Object.entries(projects).map(([directory, id]) =>
+        isId(id) ? [directory, id] : fail("LINEAR_AUTH_STORE_INVALID"),
+      ),
+    ),
+  };
+}
+export interface ActiveAccount {
+  status: ConnectionStatus;
+  /** What selected the account: the calling program, the repository or the shared default. */
+  selectedBy: "host" | "project" | "default";
+}
 const signedOut = (epoch: string): ConnectionStatus => ({
   state: "signed-out",
   epoch,
@@ -122,16 +146,21 @@ const signedOut = (epoch: string): ConnectionStatus => ({
 });
 
 /** A private shared catalog around the existing single-grant OAuth engine.
- * Selection is instance/session-local; only an explicit default is shared.
+ * The calling program can select a connection for one process. Otherwise the repository's own
+ * account applies, then the shared default. A removed connection never falls back to another.
  * Grant files retain the existing bounded, no-symlink, atomic and locked storage contract.
  */
 export class NamedConnections extends ManagedConnection {
   readonly catalogPath: string;
+  private readonly projectsPath: string;
+  private readonly cwd: string | undefined;
   private readonly profileDirectory: string;
   private readonly configuration: ManagedConnectionOptions;
   private selectionId: string | undefined;
-  constructor(options: ManagedConnectionOptions) {
+  constructor(options: ManagedConnectionOptions & { cwd?: string }) {
     super(options);
+    this.cwd = options.cwd;
+    this.projectsPath = this.path + ".projects.json";
     this.configuration = options;
     this.catalogPath = this.path + ".profiles.json";
     this.profileDirectory = this.path + ".connections";
@@ -231,9 +260,43 @@ export class NamedConnections extends ManagedConnection {
     await this.saveCatalog(catalog);
     for (const row of expired) await rm(this.profilePath(row.id), { force: true });
   }
-  private resolveProfile(catalog: Catalog): Profile | undefined {
+  private async projectAccounts(): Promise<ProjectAccounts> {
+    return decodeProjectAccounts(await this.readJson(this.projectsPath));
+  }
+  private async projectAccount(): Promise<string | undefined> {
+    const directory = this.cwd && (await gitCommonDirectory(this.cwd));
+    return directory ? (await this.projectAccounts()).projects[directory] : undefined;
+  }
+  /** Assign an account to the repository of the working directory; null returns it to the default. */
+  async setProjectAccount(id: string | null): Promise<void> {
+    const directory = this.cwd && (await gitCommonDirectory(this.cwd));
+    if (!directory) fail("LINEAR_AUTH_NO_REPOSITORY");
+    await this.catalog(true);
+    await this.lock(async () => {
+      const catalog = await this.requiredCatalog(true);
+      if (id && !catalog.connections.some((profile) => profile.id === id))
+        fail("LINEAR_AUTH_CONNECTION_REMOVED");
+      const { projects } = await this.projectAccounts();
+      const { [directory]: _previous, ...others } = projects;
+      await this.write(
+        { version: 1, projects: id ? { ...others, [directory]: id } : others },
+        this.projectsPath,
+      );
+    });
+  }
+  /** The account that the next request uses, from local state only. */
+  async active(): Promise<ActiveAccount> {
+    const selectedBy =
+      this.selectionId !== undefined
+        ? "host"
+        : (await this.projectAccount()) !== undefined
+          ? "project"
+          : "default";
+    return { status: await this.status(), selectedBy };
+  }
+  private async resolveProfile(catalog: Catalog): Promise<Profile | undefined> {
     if (this.selectionId === "none") return undefined;
-    const id = this.selectionId ?? catalog.defaultConnectionId;
+    const id = this.selectionId ?? (await this.projectAccount()) ?? catalog.defaultConnectionId;
     if (!id) return undefined;
     const profile = catalog.connections.find((row) => row.id === id);
     if (!profile) fail("LINEAR_AUTH_CONNECTION_REMOVED");
@@ -257,7 +320,7 @@ export class NamedConnections extends ManagedConnection {
       return this.selectionId === undefined
         ? super.status(verifyConnection)
         : signedOut("unselected");
-    const profile = this.resolveProfile(catalog);
+    const profile = await this.resolveProfile(catalog);
     if (!profile)
       return { ...signedOut(catalog.epoch), defaultConnectionId: catalog.defaultConnectionId };
     return this.decorate(await this.grant(profile.id).status(verifyConnection), profile, catalog);
@@ -274,7 +337,7 @@ export class NamedConnections extends ManagedConnection {
       if (this.selectionId !== undefined) fail("LINEAR_AUTH_REQUIRED");
       return undefined;
     }
-    const profile = this.resolveProfile(catalog);
+    const profile = await this.resolveProfile(catalog);
     if (!profile) fail("LINEAR_AUTH_REQUIRED");
     const grant = this.grant(profile.id);
     if ((await grant.epoch()).state === "legacy") fail("LINEAR_AUTH_CONNECTION_REMOVED");
@@ -283,7 +346,7 @@ export class NamedConnections extends ManagedConnection {
   override async usesNativeApi(): Promise<boolean> {
     const catalog = await this.catalog();
     if (!catalog) return super.usesNativeApi();
-    const profile = this.resolveProfile(catalog);
+    const profile = await this.resolveProfile(catalog);
     return profile ? this.grant(profile.id).usesNativeApi() : false;
   }
   override async authorization(
@@ -526,9 +589,14 @@ export class NamedConnections extends ManagedConnection {
       await rm(this.profilePath(id), { force: true });
     });
   }
+  /** Remove a saved connection from this computer; its access in Linear stays. */
+  async remove(id: string): Promise<void> {
+    await this.catalog(true);
+    await this.forget(id);
+  }
   override async logout(): Promise<ConnectionStatus> {
     const catalog = await this.requiredCatalog();
-    const profile = this.resolveProfile(catalog);
+    const profile = await this.resolveProfile(catalog);
     if (profile) await this.forget(profile.id);
     this.selectionId = "none";
     return this.status();
@@ -537,7 +605,7 @@ export class NamedConnections extends ManagedConnection {
     options: { forgetOnRefusal?: boolean; onRetired?: (epoch: string) => void } = {},
   ): Promise<ConnectionStatus> {
     const catalog = await this.catalog();
-    const profile = catalog && this.resolveProfile(catalog);
+    const profile = catalog && (await this.resolveProfile(catalog));
     if (!profile) fail("LINEAR_AUTH_REVOKE_UNSUPPORTED");
     const grant = this.grant(profile.id);
     let retiredEpoch: string | undefined;

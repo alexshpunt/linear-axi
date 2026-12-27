@@ -10,14 +10,18 @@ import {
   managedAuthHelp,
 } from "./help.ts";
 import { managedAuthCommand } from "./managed-auth.ts";
+import { requirePerson } from "#axi/lib/person.ts";
 import type { McpClientLike, ParsedFlags } from "#axi/types.ts";
 
 type AuthRuntime = Parameters<typeof managedAuthCommand>[1] & { client?: McpClientLike };
 type LegacyAuthRuntime = AuthRuntime & { client: McpClientLike };
 
+const READ_ACTIONS: ReadonlySet<string> = new Set(["status", "list", "epoch"]);
+
 export async function authCommand(args: string[], runtime: AuthRuntime) {
   if (runtime.connection || args.includes("--json")) {
     if (!args.length || args.includes("--help") || args.includes("-h")) return managedAuthHelp();
+    if (!READ_ACTIONS.has(args[0])) requirePerson(runtime);
     const output = await managedAuthCommand(args, runtime);
     if (args.includes("--json")) return output;
     const event: unknown = JSON.parse(output);

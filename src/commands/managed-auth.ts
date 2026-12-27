@@ -154,29 +154,16 @@ export async function managedAuthCommand(
           ...(name === undefined ? {} : { name }),
           ...(method === undefined ? {} : { method }),
         } satisfies Parameters<typeof connection.beginLogin>[0];
-        const cancellation = new AbortController();
-        const onTerminate = () => cancellation.abort();
-        if (!parsed.manual) process.on("SIGTERM", onTerminate);
-        let start: Awaited<ReturnType<typeof connection.beginLogin>> | undefined;
-        try {
-          start = await connection.beginLogin(login);
-          const event = {
+        if (parsed.manual)
+          return JSON.stringify({
             event: "authorization",
-            ...start,
-            ...(parsed.manual ? { pending: true } : {}),
-          };
-          if (parsed.manual) return JSON.stringify(event);
-          if (cancellation.signal.aborted) throw new Error("LINEAR_AUTH_CANCELLED");
-          const status = await callbackLogin(connection, start, timeout, cancellation.signal, () =>
-            runtime.stdout?.write(JSON.stringify(event) + "\n"),
-          );
-          return JSON.stringify({ event: "result", ...status });
-        } catch (error) {
-          if (start && !parsed.manual) await connection.cancelLogin(start.epoch);
-          throw error;
-        } finally {
-          if (!parsed.manual) process.removeListener("SIGTERM", onTerminate);
-        }
+            ...(await connection.beginLogin(login)),
+            pending: true,
+          });
+        const status = await browserLogin(connection, login, timeout, (start) =>
+          runtime.stdout?.write(JSON.stringify({ event: "authorization", ...start }) + "\n"),
+        );
+        return JSON.stringify({ event: "result", ...status });
       }
       default: {
         throw new Error("LINEAR_AUTH_INPUT_INVALID");
@@ -186,6 +173,34 @@ export async function managedAuthCommand(
     throw new ManagedAuthError(error);
   }
 }
+type LoginStart = Awaited<ReturnType<ManagedConnection["beginLogin"]>>;
+
+/** Sign in through the browser and wait for its callback; a failed login leaves nothing pending. */
+export async function browserLogin(
+  connection: ManagedConnection,
+  login: Parameters<ManagedConnection["beginLogin"]>[0],
+  timeout: number,
+  announce: (start: LoginStart) => void,
+): Promise<ConnectionStatus> {
+  const cancellation = new AbortController();
+  const onTerminate = () => cancellation.abort();
+  process.on("SIGTERM", onTerminate);
+  let start: LoginStart | undefined;
+  try {
+    const started = await connection.beginLogin(login);
+    start = started;
+    if (cancellation.signal.aborted) throw new Error("LINEAR_AUTH_CANCELLED");
+    return await callbackLogin(connection, started, timeout, cancellation.signal, () =>
+      announce(started),
+    );
+  } catch (error) {
+    if (start) await connection.cancelLogin(start.epoch);
+    throw error;
+  } finally {
+    process.removeListener("SIGTERM", onTerminate);
+  }
+}
+
 async function callbackLogin(
   connection: ManagedConnection,
   start: { url: string; epoch: string; redirectUri: string },
@@ -227,7 +242,7 @@ async function callbackLogin(
       () =>
         response
           .writeHead(400, { "content-type": "text/plain" })
-          .end("Linear sign-in failed. Return to Pi for the result."),
+          .end("Linear sign-in failed. Return to the terminal for the result."),
     );
     settle(finish);
   });

@@ -15,6 +15,7 @@ import { ResourceOperationFailure } from "./lib/resource-failure.ts";
 import { ManagedAuthError } from "./commands/managed-auth.ts";
 import { LinearAppTokenProvider } from "./app-token.ts";
 import { LinearGraphqlClient } from "./graphql.ts";
+import { accountsCommand } from "./commands/accounts.ts";
 import { authCommand } from "./commands/auth.ts";
 import { commentCommand } from "./commands/comments.ts";
 import { cycleCommand } from "./commands/cycles.ts";
@@ -101,6 +102,7 @@ const COMMANDS: Readonly<Record<string, Command | undefined>> = {
   resources: resourceCommand,
   assets: assetCommand,
   api: apiCommand,
+  accounts: accountsCommand,
   auth: authCommand,
   issues: issueCommand,
   issue: issueCommand,
@@ -269,6 +271,7 @@ export async function makeRuntime(context: MainContext): Promise<Runtime> {
   });
   connection = new NamedConnections({
     env: { ...env, LINEAR_AXI_MCP_URL: url },
+    cwd: context.cwd,
     // Credential verification can use a new profile, not the selected one.
     fetchImpl: usageFetch({ env, mcpUrl: url, identity: async () => undefined }),
   });

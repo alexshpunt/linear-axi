@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { usage } from "#axi/args.ts";
 import { asArrayOfUnknown, asRecord, type InputRecord, type Runtime } from "#axi/types.ts";
@@ -225,6 +225,21 @@ export async function findGitRoot(cwd: string): Promise<string | null> {
     if (parent === current) return null;
     current = parent;
   }
+}
+
+/** The Git directory that all worktrees of the repository share, or null outside a repository. */
+export async function gitCommonDirectory(cwd: string): Promise<string | null> {
+  const root = await findGitRoot(cwd);
+  if (!root) return null;
+  const entry = join(root, ".git");
+  if ((await stat(entry)).isDirectory()) return realpath(entry);
+  const pointer = /^gitdir: (.+)$/mu.exec(await readFile(entry, "utf8"))?.[1];
+  if (!pointer) return null;
+  const directory = resolve(root, pointer.trim());
+  const common = join(directory, "commondir");
+  // A submodule has its own Git directory and no commondir file.
+  if (!(await pathExists(common))) return realpath(directory);
+  return realpath(resolve(directory, (await readFile(common, "utf8")).trim()));
 }
 
 async function pathExists(path: string): Promise<boolean> {

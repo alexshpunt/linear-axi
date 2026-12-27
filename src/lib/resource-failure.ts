@@ -36,11 +36,11 @@ const stageDescriptions: Record<ResourceFailureStage, string> = {
 const reasonDescriptions: Record<ResourceFailureReason, string> = {
   AUTH_REQUIRED: "Linear authorization is required.",
   NATIVE_UNAVAILABLE:
-    "This connection cannot use the native API. Select a suitable saved connection with /linear switch, or add an API key/own-app OAuth connection.",
+    "This connection cannot use the native API. Ask the user to select an account that has an API key: `linear-axi accounts use <name>`.",
   STORAGE_UNAVAILABLE:
-    "This connection cannot access private files. Select a suitable saved connection with /linear switch.",
+    "This connection cannot access private files. Ask the user to select an account that has an API key: `linear-axi accounts use <name>`.",
   CONNECTION_REMOVED:
-    "The selected saved connection was removed. Select another with /linear switch; no automatic fallback.",
+    "The selected account was removed, and no other account is used instead. Ask the user to select one: `linear-axi accounts use <name>`.",
   CONNECTION_CHANGED:
     "The selected connection changed during the request. Read again under the intended connection; the request was not replayed.",
   PERMISSION_DENIED: "Linear denied access.",
@@ -85,7 +85,7 @@ export function isConnectPhaseFailure(error: unknown): boolean {
 export function resourceFailureDescription(code: string): string | undefined {
   const dropped = /^LINEAR_([A-Z_]+)_NO_LONGER_OFFERED$/u.exec(code)?.[1];
   if (dropped?.endsWith("_SIGN_IN"))
-    return `Linear no longer offers the ${dropped.slice(0, -"_SIGN_IN".length).toLowerCase()} operation to this sign-in. Nothing was changed. Add a Linear API key or your own OAuth app connection with /linear, then retry.`;
+    return `Linear no longer offers the ${dropped.slice(0, -"_SIGN_IN".length).toLowerCase()} operation to this sign-in. Nothing was changed. Ask the user to add an account with an API key: \`linear-axi accounts add <name>\`.`;
   if (dropped)
     return `Linear no longer offers the ${dropped.toLowerCase()} operation. Nothing was changed. Do not retry.`;
   for (const stage of Object.keys(stageDescriptions) as ResourceFailureStage[]) {

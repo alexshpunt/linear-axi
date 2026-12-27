@@ -3,25 +3,25 @@ import { DEFAULT_LIMIT, PROJECT_SCOPED_LIST_ALIASES } from "./shared.ts";
 
 export function topHelp() {
   return `usage: linear-axi [command] [args] [flags]
-commands[16]:
-  (none)=dashboard, usage, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources, assets
+commands[18]:
+  (none)=dashboard, usage, init, accounts, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources, assets, api
 flags[3]:
   --help, -h, -v/-V/--version
 examples:
   linear-axi
   linear-axi init --project "Roadmap"
-  linear-axi auth login
+  linear-axi accounts
   linear-axi issues list --assignee me --all-projects --limit 25
   linear-axi projects create --name "Roadmap" --team ENG
   linear-axi documents view <id>
   linear-axi issues update --id LIN-123 --state Done
   linear-axi comments create --issue LIN-123 --body "Ready for review."
   linear-axi update --check
-env[17]:
-  LINEAR_AXI_ENV_FILE, LINEAR_AXI_MCP_URL, LINEAR_AXI_MCP_TOKEN, LINEAR_MCP_TOKEN, LINEAR_AXI_AUTH_FILE,
+env[14]:
+  LINEAR_AXI_ENV_FILE, LINEAR_AXI_MCP_URL, LINEAR_AXI_MCP_TOKEN, LINEAR_MCP_TOKEN,
   CODEX_CONFIG, LINEAR_AXI_GRAPHQL_URL,
-  LINEAR_AXI_TOKEN_URL, LINEAR_AXI_TOKEN_FILE, LINEAR_AXI_TOKEN_SCOPE, LINEAR_AXI_APP_SCOPE_FILE, LINEAR_AXI_CLIENT_ID, LINEAR_AXI_CLIENT_SECRET,
-  LINEAR_AXI_CONNECTION_FILE, LINEAR_AXI_OAUTH_CLIENT_ID, LINEAR_AXI_OAUTH_REDIRECT_URI, LINEAR_AXI_OAUTH_CONFIG_FILE
+  LINEAR_AXI_TOKEN_URL, LINEAR_AXI_TOKEN_SCOPE, LINEAR_AXI_APP_SCOPE_FILE, LINEAR_AXI_CLIENT_ID, LINEAR_AXI_CLIENT_SECRET,
+  LINEAR_AXI_OAUTH_CLIENT_ID, LINEAR_AXI_OAUTH_REDIRECT_URI, LINEAR_AXI_OAUTH_CONFIG_FILE
 `;
 }
 
@@ -351,6 +351,29 @@ examples:
 `;
 }
 
+export function accountsHelp() {
+  return `usage: linear-axi accounts [action] [flags]
+description: Show the active Linear account. Only the user can do the other actions, in their own terminal.
+actions:
+  (none), status         show the account that commands use in this directory
+  list                   show all saved accounts
+  add <name>             add an account; asks for a personal API key
+  use <name>             use the account for all projects without their own account
+  use <name> --project   use the account for this Git repository and its worktrees
+  reset                  use the default account for this repository again
+  rename <name> <new>    rename an account
+  remove <name>          remove an account from this computer
+flags of add:
+  --browser   sign in through the browser; raw GraphQL and files can be unavailable
+  --manual    sign in through a browser on another computer
+  --app       add the installed Linear App that the environment configures
+examples:
+  linear-axi accounts
+  linear-axi accounts add Work
+  linear-axi accounts use Work --project
+`;
+}
+
 export function managedAuthHelp() {
   return `usage: linear-axi auth <action> [flags]
 actions:
@@ -380,8 +403,8 @@ private input:
   Send finish JSON with callbackUrl on private stdin.
   Keep tokens and callback URLs out of command arguments, chat and shell history.
 selection:
-  LINEAR_AXI_CONNECTION_ID selects a saved UUID; none explicitly disables access.
-  Without it, use only the explicitly assigned default, never an arbitrary account.
+  Only the user changes accounts, with linear-axi accounts.
+  The account of the repository applies first, then the explicit default, never an arbitrary account.
   Pi keeps active selection per session. Switching does not change another session.
   Logout removes the selected saved profile for all its sessions and clears its default.
   Local logout does not revoke access in Linear; revoke is a separate remote action.

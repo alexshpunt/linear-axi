@@ -359,8 +359,7 @@ export function normalizeError(error: unknown) {
   if (error instanceof AxiError) return error;
   if (hasAuthorizationUrl(error)) {
     return new AxiError("operational", "Linear MCP OAuth authorization required", [
-      "Run `linear-axi auth login`",
-      "Open the authorization URL and finish with `linear-axi auth finish --code <code>`",
+      "Ask the user to run `linear-axi accounts add <name>`",
     ]);
   }
   // A transport cause gets a closed code such as LINEAR_OPERATION_CONNECT_FAILED instead of
@@ -370,7 +369,7 @@ export function normalizeError(error: unknown) {
   if (TRANSPORT_REASONS.has(failure.reason)) return failure;
   return new AxiError("operational", mcpErrorMessage(error), [
     "Run `linear-axi issues list --assignee me` to verify Linear access",
-    "Run `linear-axi auth login` to authorize the default Linear MCP endpoint",
+    "Run `linear-axi accounts` to see the active account",
   ]);
 }
 

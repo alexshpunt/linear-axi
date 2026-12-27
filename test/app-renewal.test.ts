@@ -136,6 +136,7 @@ async function fixture() {
       CODEX_CONFIG: join(directory, "absent-codex.toml"),
       LINEAR_AXI_CONNECTION_FILE: connectionFile,
       LINEAR_TEST_HTTP_ORIGIN: address,
+      LINEAR_AXI_HOST: "test",
       LINEAR_AXI_TOKEN_FILE: cacheFile,
       LINEAR_AXI_CLIENT_ID: "synthetic-app-client",
       LINEAR_AXI_CLIENT_SECRET: clientSecret,

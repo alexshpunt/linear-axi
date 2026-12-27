@@ -65,6 +65,7 @@ void test("cancelling interactive login releases the reserved name", async () =>
   await new Promise<void>((resolve) => socket.close(() => resolve()));
   const env = {
     ...process.env,
+    LINEAR_AXI_HOST: "test",
     PI_CODING_AGENT_DIR: directory,
     LINEAR_AXI_CONNECTION_FILE: join(directory, "connection.json"),
     LINEAR_AXI_OAUTH_CLIENT_ID: "fixture-client-id",
