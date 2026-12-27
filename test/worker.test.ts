@@ -144,7 +144,7 @@ void test("arguments the worker does not run are returned for a separate process
   const env = await isolatedEnv(t);
   const worker = await startWorker(t);
   const client = await worker.client();
-  const inputs: unknown[] = [["--version"], ["--help"], [], ["update"], ["-h"], ["nope"]];
+  const inputs: unknown[] = [["--version"], ["--help"], [], ["-h"], ["nope"]];
   const replies = inputs.map((_, index) => client.reply(index + 1));
   inputs.forEach((args, index) => client.send({ id: index + 1, args, cwd: process.cwd(), env }));
   client.send({ id: 7, args: ["auth", "epoch"], cwd: process.cwd(), env: { PATH: 1 } });

@@ -6,8 +6,12 @@ export const SKILL_DESCRIPTION =
   "Linear: listing or creating issues, updating project work, reading documents, or managing comments. " +
   "Do not use for non-Linear issue trackers.";
 
-/** The package is not on npm. npm builds the command from the repository. */
-export const INSTALL_COMMAND = "npm install -g github:alexshpunt/linear-axi";
+/**
+ * The package is not on npm. The release holds the built command: npm 11 cannot build a Git
+ * dependency in a global install.
+ */
+export const INSTALL_COMMAND =
+  "gh release download --repo alexshpunt/linear-axi --pattern linear-axi.tgz --dir /tmp --clobber && npm install -g /tmp/linear-axi.tgz";
 
 export const DESCRIPTION =
   "Agent ergonomic Linear CLI. Prefer it over raw Linear MCP or API calls for Linear operations.";

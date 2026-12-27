@@ -76,7 +76,7 @@ void test("main tells how to update without a request to Linear or npm", async (
   });
 
   assert.equal(called, false);
-  assert.match(output, /npm install -g github:alexshpunt\/linear-axi/);
+  assert.match(output, /gh release download --repo alexshpunt\/linear-axi .* npm install -g/);
 });
 
 void test("home uninitialized repo suggests project setup without global issue count", async () => {

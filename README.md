@@ -8,14 +8,15 @@ The project follows the [AXI](https://axi.md/) pattern: an Agent eXperience Inte
 
 ## Install
 
-You need Node.js 24 or newer and access to this repository.
+You need Node.js 24 or newer and a [GitHub CLI](https://cli.github.com/) login with access to this repository.
 
 ```sh
-npm install -g github:alexshpunt/linear-axi
+gh release download --repo alexshpunt/linear-axi --pattern linear-axi.tgz --dir /tmp --clobber
+npm install -g /tmp/linear-axi.tgz
 linear-axi --help
 ```
 
-Run the same command to update. The package is not in the npm registry.
+Run the same commands to update. The package is not in the npm registry.
 
 To install from a checkout, run `npm install && npm link`.
 
