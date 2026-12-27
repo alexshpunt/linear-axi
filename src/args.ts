@@ -48,6 +48,9 @@ export function parseFlags(args: string[], options: ParseFlagOptions = {}): Pars
         typeof previous === "string" ? Array.from(previous) : (previous ?? [])
       ).concat(value);
     } else {
+      // The last value would win and the command would report success without the first one.
+      if (Object.hasOwn(parsed, name))
+        throw usage(`--${name} can be given only once`, ["Run `linear-axi --help`"]);
       parsed[name] = value;
     }
   }

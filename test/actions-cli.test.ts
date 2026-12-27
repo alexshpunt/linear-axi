@@ -158,6 +158,10 @@ for (const { group, kind, id, field, flag } of TEXTS) {
     assert.match(await refused(...update, "--text-version", version), /changed after you read it/u);
     assert.equal(find(kind, id)?.[field], theirs);
 
+    save(kind, id, { [field]: "" });
+    assert.match(await refused(...update, "--text-version", version), /changed after you read it/u);
+    assert.equal(find(kind, id)?.[field], "");
+
     save(kind, id, { [field]: TEXT });
     await ok(...update, "--text-version", version);
     assert.equal(find(kind, id)?.[field], "New text");
@@ -193,7 +197,17 @@ void test("a flag that has no effect in this combination is refused", async (t) 
     await refused("issues", "update", "--id", "ENG-1", ...part, "--text-version", "0123456789ab"),
     /--text-version/u,
   );
+  assert.match(
+    await refused("issues", "update", "--id", "ENG-1", ...part, "--old", "Goal", "--new", "Aim"),
+    /--old can be given only once/u,
+  );
   assert.equal(find("issue", "ENG-1")?.description, TEXT);
+  const title = ["--title", "Changed", "--text-version", "0123456789ab"];
+  assert.match(
+    await refused("issues", "update", "--id", "ENG-1", ...title),
+    /--text-version needs a complete description/u,
+  );
+  assert.equal(find("issue", "ENG-1")?.title, "Fix login");
   assert.match(
     await refused("comments", "update", "--id", COMMENT_ID, "--issue", "ENG-1", "--body", "New"),
     /unknown flag: --issue/u,

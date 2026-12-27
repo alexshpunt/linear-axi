@@ -236,6 +236,11 @@ export async function gitCommonDirectory(cwd: string): Promise<string | null> {
   const pointer = /^gitdir: (.+)$/mu.exec(await readFile(entry, "utf8"))?.[1];
   if (!pointer) return null;
   const directory = resolve(root, pointer.trim());
+  // Without the repository its account is unknown, and the default could be the wrong one.
+  if (!(await pathExists(directory)))
+    throw usage(`the Git worktree ${root} belongs to a repository that does not exist`, [
+      "Run `git worktree repair` in the repository, or run the command in another directory",
+    ]);
   const common = join(directory, "commondir");
   // A submodule has its own Git directory and no commondir file.
   if (!(await pathExists(common))) return realpath(directory);

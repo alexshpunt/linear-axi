@@ -42,7 +42,7 @@ linear-axi accounts use Home --project  # the account of this Git repository and
 linear-axi accounts list
 ```
 
-The first account that you add becomes the default. `accounts reset` returns a repository to the default account. `accounts add` can also sign in through the browser (`--browser`, `--manual`) or add an installed Linear App (`--app`).
+The first account that you add becomes the default. `accounts reset` returns a repository to the default account. The selection belongs to the path of the repository, so select the account again after you move it. `accounts add` can also sign in through the browser (`--browser`, `--manual`) or add an installed Linear App (`--app`).
 
 Agents can only read the active account with `linear-axi accounts`. A change of the account in a run without a terminal, or in a terminal of a known coding agent, is refused. If a login fails or an account is removed, no other account is used in its place. This prevents mistakes; it is not a security boundary against a program that has your user rights.
 

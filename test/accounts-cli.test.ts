@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_PATH as cli } from "./fixtures/cli-path.ts";
@@ -187,8 +187,27 @@ void test(
     assert.equal(request.code, 1);
     assert.doesNotMatch(request.output, /Work/u);
     assert.deepEqual(await f.activeKey(f.elsewhere), { name: "Work", key: keys.Work });
+
+    // A new account does not take the place of a removed default while the user has others.
+    await f.type(f.elsewhere, ["accounts", "add", "Home"], keys.Home);
+    await f.type(f.elsewhere, ["accounts", "remove", "Work"], "yes");
+    await f.type(f.elsewhere, ["accounts", "add", "Work"], keys.Work);
+    assert.match((await f.run(f.elsewhere, ["accounts"])).output, /account: none/u);
   },
 );
+
+void test("a worktree without its repository is refused, not given the default account", async (t) => {
+  const f = await setup(t);
+  const worktree = join(f.root, "orphan");
+  await mkdir(worktree);
+  await writeFile(
+    join(worktree, ".git"),
+    `gitdir: ${join(f.root, "gone", ".git", "worktrees", "x")}\n`,
+  );
+  const { code, output } = await f.run(worktree, ["accounts"]);
+  assert.equal(code, 2, output);
+  assert.match(output, /belongs to a repository that does not exist/u);
+});
 
 const CHANGES = [
   ["accounts", "add", "Other"],

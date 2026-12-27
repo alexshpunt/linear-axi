@@ -112,8 +112,13 @@ async function add(
   connection: NamedConnections,
   runtime: Runtime,
 ): Promise<string> {
-  const parsed = input(args, 1, ["browser", "manual", "app"]);
+  const methods = ["browser", "manual", "app"];
+  const parsed = input(args, 1, methods);
   const [name] = parsed.positionals;
+  if (methods.filter((method) => parsed[method]).length > 1)
+    throw usage("use only one of --browser, --manual and --app", [
+      "Run `linear-axi accounts --help`",
+    ]);
   let status: ConnectionStatus;
   if (parsed.app) status = await connection.connectInstalledApp({ name });
   else if (parsed.browser || parsed.manual)
@@ -126,9 +131,10 @@ async function add(
     );
     status = await connection.importCredential({ type: "api-key", token, name });
   }
-  // The first account has no rival, so the user does not have to select it separately.
-  const first = !status.defaultConnectionId && status.connectionId !== undefined;
-  if (first && status.connectionId) await connection.setDefault(status.connectionId);
+  // The only account has no rival, so the user does not have to select it separately.
+  const { connections = [] } = await connection.list();
+  const first = connections.length === 1;
+  if (first) await connection.setDefault(connections[0].connectionId);
   return renderToon({
     ...describe(status),
     default: first,

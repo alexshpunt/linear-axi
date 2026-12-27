@@ -63,7 +63,7 @@ async function readPatch(path: string, cwd: string): Promise<unknown[]> {
 
 /**
  * Let a complete text replace a saved one only if the caller has read the current version. The
- * replacement is sent as an edit of that version, so a change after this check refuses it too.
+ * replacement is sent as an edit of that version, so a change after this check is not lost.
  */
 export function guardCompleteText(
   toolArgs: InputRecord,
@@ -73,8 +73,15 @@ export function guardCompleteText(
 ): void {
   const next = toolArgs[field];
   const stored = valueText(asRecord(detail)?.[field] ?? "");
-  if (typeof next !== "string" || stored === "") return;
   const version = parsed["text-version"];
+  if (typeof next !== "string") {
+    if (version === undefined) return;
+    throw usage(`--text-version needs a complete ${field}`, [
+      `Add --${field} or --${field}-file, or remove --text-version`,
+    ]);
+  }
+  // An empty text has no version to show. A given version means that the caller read a text.
+  if (stored === "" && version === undefined) return;
   if (version === undefined)
     throw usage(`--text-version is required to replace the complete ${field}`, [
       "Use --old <text> --new <text> to change a part of it",
