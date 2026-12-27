@@ -4,7 +4,7 @@ import { parseFlags, usage, AxiError } from "#axi/args.ts";
 import { renderToon } from "#axi/format.ts";
 import { callAvailableTool, extractData } from "#axi/lib/mcp-tools.ts";
 import { projectMatches } from "#axi/lib/project-match.ts";
-import { notFound } from "./shared.ts";
+import { notFound, shownVersion } from "./shared.ts";
 
 /** Read a full team/project card without falling back to truncated list data. */
 export async function viewResourceCommand(
@@ -34,7 +34,9 @@ export async function viewResourceCommand(
         );
   if (!detail || !matches)
     throw notFound(resource, id, [`Run \`linear-axi ${plural} list\` to find the ${resource}`]);
-  if (parsed.full) return renderToon({ [resource]: detail });
+  // Only the text of a project can be changed with this CLI.
+  const version = resource === "project" ? shownVersion(detail.description) : {};
+  if (parsed.full) return renderToon({ [resource]: detail, ...version });
   const description = valueText(detail.description ?? "");
   const truncated = description.length > 1200;
   return renderToon({
@@ -52,6 +54,6 @@ export async function viewResourceCommand(
       ? {
           help: [`Run \`linear-axi ${plural} view ${id} --full\` to show the complete ${resource}`],
         }
-      : {}),
+      : version),
   });
 }

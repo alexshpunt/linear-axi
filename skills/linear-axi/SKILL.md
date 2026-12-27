@@ -63,7 +63,9 @@ Run `linear-axi assets upload --workspace <slug> --file <local-file>` for a priv
 
 `assets download --workspace <slug> --url <private-asset-url> --output <new-local-file>` downloads original bytes from the documented HTTPS uploads host only. Redirects, signed URL query strings and output overwrites are refused. Never print signed PUT URLs.
 
-Project updates accept `--description-file` as well as inline descriptions. Document and comment file flags remain `--content-file` and `--body-file`.
+## Change a saved text
+
+Change one part of a description or a document with `--old <text> --new <text>`, or several parts with `--patch-file <json-file>`. `--old` must match the saved text exactly once. To replace a complete text that is not empty, read it with `view` and pass its `textVersion` as `--text-version`. If another person or agent changed the text after your read, the update is refused and nothing is saved: read the text again and repeat your change.
 
 ## Tips
 

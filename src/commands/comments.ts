@@ -12,7 +12,7 @@ import {
 } from "#axi/lib/cli-helpers.ts";
 import { compactComment, paginationInfo } from "#axi/lib/linear-format.ts";
 import { asArray, extractData } from "#axi/lib/mcp-tools.ts";
-import { commentCreateHelp, commentListHelp, groupHelp } from "./help.ts";
+import { commentCreateHelp, commentListHelp, commentUpdateHelp, groupHelp } from "./help.ts";
 import { resourceOperationFailure } from "#axi/lib/resource-failure.ts";
 import {
   DEFAULT_LIMIT,
@@ -27,15 +27,20 @@ const COMMENT_CONTINUATION_FLAGS = [
   ...COMMENT_LIST_FIELDS.filter((name) => name !== "cursor"),
   "full",
 ];
-const COMMENT_MUTATION_FIELDS = ["issue", "body"];
+const COMMENT_MUTATION_FIELDS = ["id", "issue", "body"];
+const COMMENT_UPDATE_HELP = [
+  'Run `linear-axi comments update --id <comment-id> --body "Ready"`',
+  "Run `linear-axi comments list --issue LIN-123` to find the comment id",
+];
 
 export async function commentCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "comments",
-    help: () => groupHelp("comments", ["list", "create"]),
+    help: () => groupHelp("comments", ["list", "create", "update"]),
     handlers: {
       list: (rest) => listCommentsCommand(rest, runtime),
       create: (rest) => createCommentCommand(rest, runtime),
+      update: (rest) => updateCommentCommand(rest, runtime),
     },
     unknownHelp: [
       "Run `linear-axi comments list --issue LIN-123`",
@@ -96,12 +101,7 @@ async function createCommentCommand(args: string[], runtime: Runtime) {
   if (parsed.id) {
     throw usage("comments create supports issue comments only", COMMENT_CREATE_HELP);
   }
-  let toolArgs: InputRecord;
-  try {
-    toolArgs = await commentToolArgs(parsed, runtime);
-  } catch (error) {
-    throw resourceOperationFailure("OPERATION", error, "not-applied");
-  }
+  const toolArgs = await commentToolArgs(parsed, runtime);
   const issueId = requireText(
     toolArgs.issueId,
     "comments create requires --issue",
@@ -112,27 +112,51 @@ async function createCommentCommand(args: string[], runtime: Runtime) {
   try {
     await ensureIssueExists(issueId, runtime);
     dispatched = true;
-    return await saveComment(toolArgs, runtime);
+    return await saveComment(toolArgs, runtime, `--issue ${formatCommandArg(issueId)}`);
   } catch (error) {
-    const failure = resourceOperationFailure("OPERATION", error);
-    // save_comment is one request; a connection that never opened sent nothing.
-    throw resourceOperationFailure(
-      "OPERATION",
-      failure,
-      dispatched && failure.reason !== "CONNECT_FAILED" ? "unknown" : "not-applied",
-    );
+    throw commentFailure(error, dispatched);
   }
 }
 
-async function commentToolArgs(parsed: ParsedFlags, runtime: Runtime) {
+async function updateCommentCommand(args: string[], runtime: Runtime) {
+  const parsed = parseFlags(args, {
+    boolean: ["help"],
+    example: 'comments update --id <comment-id> --body "Ready"',
+  });
+  if (parsed.help) return commentUpdateHelp();
+  const { id, body } = await commentToolArgs(parsed, runtime);
+  const commentId = requireText(id, "comments update requires --id", COMMENT_UPDATE_HELP);
+  requireValue(body, "--body or --body-file is required", COMMENT_UPDATE_HELP);
+  try {
+    return await saveComment({ id: commentId, body }, runtime, "--issue <id>");
+  } catch (error) {
+    throw commentFailure(error, true);
+  }
+}
+
+/** save_comment is one request; a connection that never opened sent nothing. */
+function commentFailure(error: unknown, dispatched: boolean) {
+  const failure = resourceOperationFailure("OPERATION", error);
+  return resourceOperationFailure(
+    "OPERATION",
+    failure,
+    dispatched && failure.reason !== "CONNECT_FAILED" ? "unknown" : "not-applied",
+  );
+}
+
+async function commentToolArgs(parsed: ParsedFlags, runtime: Runtime): Promise<InputRecord> {
   const { issue, ...toolArgs } = collectKnownArgs(parsed, COMMENT_MUTATION_FIELDS);
   if (issue) toolArgs.issueId = issue;
-  await applyTextFileFlag(toolArgs, parsed, {
-    flag: "body-file",
-    field: "body",
-    cwd: runtime.cwd,
-    preserveExisting: true,
-  });
+  try {
+    await applyTextFileFlag(toolArgs, parsed, {
+      flag: "body-file",
+      field: "body",
+      cwd: runtime.cwd,
+      preserveExisting: true,
+    });
+  } catch (error) {
+    throw resourceOperationFailure("OPERATION", error, "not-applied");
+  }
   return toolArgs;
 }
 
@@ -141,13 +165,14 @@ function compactCreatedComment(comment: unknown) {
     throw new Error("LINEAR_INVALID_RESPONSE");
   return compactComment(comment);
 }
-async function saveComment(toolArgs: InputRecord, runtime: Runtime) {
+
+async function saveComment(toolArgs: InputRecord, runtime: Runtime, listFlags: string) {
   return renderMutation(runtime, {
     tool: "save_comment",
     args: toolArgs,
     help: [
       'Run `linear-axi comments create --issue LIN-123 --body "Ready"`',
-      `Run \`linear-axi comments list --issue ${formatCommandArg(toolArgs.issueId)}\` to verify comments`,
+      `Run \`linear-axi comments list ${listFlags}\` to verify comments`,
     ],
     render: (comment) => {
       const { truncated, ...compact } = compactCreatedComment(comment);
@@ -156,7 +181,7 @@ async function saveComment(toolArgs: InputRecord, runtime: Runtime) {
         ...(truncated
           ? {
               help: [
-                `Run \`linear-axi comments list --issue ${formatCommandArg(toolArgs.issueId)} --full\` to show complete comment bodies`,
+                `Run \`linear-axi comments list ${listFlags} --full\` to show complete comment bodies`,
               ],
             }
           : {}),

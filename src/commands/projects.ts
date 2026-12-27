@@ -10,6 +10,7 @@ import {
 import { compactProjectMutation } from "#axi/lib/linear-format.ts";
 import { groupHelp, projectCreateHelp, projectUpdateHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
+import { applyTextEdits, guardCompleteText } from "./text-edit.ts";
 import { viewResourceCommand } from "./resource-view.ts";
 import {
   ensureProjectDoesNotExist,
@@ -89,7 +90,9 @@ async function updateProjectCommand(args: string[], runtime: Runtime) {
     field: "description",
     cwd: runtime.cwd,
   });
-  await ensureProjectExists(id, runtime);
+  const text = { field: "description", view: `linear-axi projects view ${id} --full` } as const;
+  await applyTextEdits(toolArgs, parsed, text, runtime.cwd);
+  guardCompleteText(toolArgs, parsed, text, await ensureProjectExists(id, runtime));
   return saveProject(toolArgs, runtime, ["update_project", "save_project"]);
 }
 

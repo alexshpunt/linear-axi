@@ -1,5 +1,6 @@
 import { mcpToolFailure } from "#axi/lib/mcp-error.ts";
 import { basename, resolve } from "node:path";
+import { textVersion } from "./text-edit.ts";
 import { AxiError, usage } from "#axi/args.ts";
 import { renderToon } from "#axi/format.ts";
 import { formatCommandArg, TOOL_BOOLEAN_FLAGS } from "#axi/lib/cli-helpers.ts";
@@ -188,18 +189,26 @@ interface DetailViewOptions<Resource extends string> {
   full: boolean;
   compact: (detail: unknown) => { truncated: boolean } & Record<Resource, unknown>;
   fullCommand: string;
+  /** The saved text of the resource; its version is shown only together with the complete text. */
+  text: unknown;
+}
+
+/** What a view shows so that a later update can replace this text. */
+export function shownVersion(text: unknown): { textVersion?: string } {
+  return typeof text === "string" && text ? { textVersion: textVersion(text) } : {};
 }
 
 export function renderDetailView<Resource extends string>(
   options: DetailViewOptions<Resource>,
 ): string {
-  if (options.full) return renderToon({ [options.resource]: options.detail });
+  const version = shownVersion(options.text);
+  if (options.full) return renderToon({ [options.resource]: options.detail, ...version });
   const compact = options.compact(options.detail);
   return renderToon({
     [options.resource]: compact[options.resource],
     ...(compact.truncated
       ? { help: [`Run \`${options.fullCommand}\` to show the complete ${options.resource}`] }
-      : {}),
+      : version),
   });
 }
 

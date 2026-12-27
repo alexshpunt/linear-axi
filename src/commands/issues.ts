@@ -11,6 +11,7 @@ import { compactIssueDetail, compactIssueMutation } from "#axi/lib/linear-format
 import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { groupHelp, issueCreateHelp, issueUpdateHelp, issueViewHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
+import { applyTextEdits, guardCompleteText } from "./text-edit.ts";
 import {
   ensureIssueDoesNotExist,
   ensureIssueExists,
@@ -83,6 +84,7 @@ async function viewIssueCommand(args: string[], runtime: Runtime) {
     full: Boolean(parsed.full),
     compact: compactIssueDetail,
     fullCommand: `linear-axi issues view ${id} --full`,
+    text: record?.description,
   });
 }
 
@@ -119,7 +121,9 @@ async function updateIssueCommand(args: string[], runtime: Runtime) {
   const toolArgs = await issueToolArgs(parsed, runtime);
   if (!toolArgs.id) await applyRepoProjectDefault(toolArgs, runtime);
   const id = requireText(toolArgs.id, "updating an issue requires --id", ISSUE_UPDATE_HELP);
-  await ensureIssueExists(id, runtime);
+  const text = { field: "description", view: `linear-axi issues view ${id} --full` } as const;
+  await applyTextEdits(toolArgs, parsed, text, runtime.cwd);
+  guardCompleteText(toolArgs, parsed, text, await ensureIssueExists(id, runtime));
   return saveIssue(toolArgs, runtime, ISSUE_UPDATE_HELP);
 }
 

@@ -1,4 +1,4 @@
-import type { InputRecord, ParsedFlags, Runtime } from "#axi/types.ts";
+import { asRecord, type InputRecord, type ParsedFlags, type Runtime } from "#axi/types.ts";
 import { optionalText, requireText } from "./command-input.ts";
 import { parseFlags, usage } from "#axi/args.ts";
 import {
@@ -12,6 +12,7 @@ import { compactDocumentDetail, compactDocumentMutation } from "#axi/lib/linear-
 import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { documentCreateHelp, documentUpdateHelp, documentViewHelp, groupHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
+import { applyTextEdits, guardCompleteText } from "./text-edit.ts";
 import { ensureDocumentExists, renderDetailView, renderMutation } from "./shared.ts";
 
 const DOCUMENT_MUTATION_FIELDS = [
@@ -66,6 +67,7 @@ async function viewDocumentCommand(args: string[], runtime: Runtime) {
     full: Boolean(parsed.full),
     compact: (document) => compactDocumentDetail(document, id),
     fullCommand: `linear-axi documents view ${id} --full`,
+    text: asRecord(detail)?.content,
   });
 }
 
@@ -89,7 +91,9 @@ async function updateDocumentCommand(args: string[], runtime: Runtime) {
   if (parsed.help) return documentUpdateHelp();
   const toolArgs = await documentToolArgs(parsed, runtime);
   const id = requireText(toolArgs.id, "updating a document requires --id", DOCUMENT_UPDATE_HELP);
-  await ensureDocumentExists(id, runtime);
+  const text = { field: "content", view: `linear-axi documents view ${id} --full` } as const;
+  await applyTextEdits(toolArgs, parsed, text, runtime.cwd);
+  guardCompleteText(toolArgs, parsed, text, await ensureDocumentExists(id, runtime));
   return saveDocument(toolArgs, runtime, ["update_document", "save_document"]);
 }
 

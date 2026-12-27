@@ -8,6 +8,7 @@ import {
   text,
   type ReadHandler,
 } from "#axi/api/reads.ts";
+import { applyPatch } from "#axi/api/patch.ts";
 import type { Kind } from "#axi/api/registry.ts";
 import { nodes, row, type Row } from "#axi/api/shapes.ts";
 import type { LinearApi } from "#axi/api/transport.ts";
@@ -192,9 +193,10 @@ const SAVE_INPUTS = [
 ];
 
 const saveDocument: WriteHandler = async ({ api }, input) => {
-  // A partial edit needs the old operation, which applies it to the current content.
-  if (!accepts(input, SAVE_INPUTS) || !typed(input, SAVE_INPUTS)) return undefined;
+  if (!accepts(input, [...SAVE_INPUTS, "patch"]) || !typed(input, SAVE_INPUTS)) return undefined;
   const id = given(input.id);
+  if (input.patch !== undefined && (!id || input.content !== undefined))
+    throw new Refused("Error: `patch` edits an existing document, without `content`.");
   const parents = ["project", "issue", "initiative", "cycle", "team"].filter((key) =>
     given(input[key]),
   );
@@ -209,6 +211,15 @@ const saveDocument: WriteHandler = async ({ api }, input) => {
   for (const key of ["title", "content", "icon", "color"] as const)
     if (input[key] !== undefined) fields[key] = input[key];
   await addParent(api, input, fields);
+  // Linear has no patch for a document: the edits are applied to the content as read just before.
+  if (input.patch !== undefined) {
+    const data = await api.read(
+      "query LinearDocumentContent($id: String!) { document(id: $id) { content } }",
+      { id },
+    );
+    const { content } = row(data.document);
+    fields.content = applyPatch(typeof content === "string" ? content : "", input.patch);
+  }
   const chosen = selection(ALL_FIELDS);
   if (!id) return documentReply(await create(api, "document", chosen, fields));
   const data = await mutate(

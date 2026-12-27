@@ -27,20 +27,17 @@ void test("top help exposes Linear resource commands", async () => {
   assert.doesNotMatch(output, /call <tool>/);
 });
 
-void test("main top help includes SDK update built-in", async () => {
+void test("main top help lists the version flags", async () => {
   const output = await runMain(["--help"]);
 
   assert.match(output, /flags\[3\]:/);
   assert.match(output, /-v\/-V\/--version/);
-  assert.match(output, /"built-in":/);
-  assert.match(output, /"update --check": Report current vs latest without installing/);
 });
 
-void test("main top-level -h alias renders SDK help", async () => {
+void test("main top-level -h alias renders the help", async () => {
   const output = await runMain(["-h"]);
 
   assert.match(output, /^usage: linear-axi \[command\]/);
-  assert.match(output, /"built-in":/);
   assert.doesNotMatch(output, /Flags must come after the command/);
 });
 
@@ -54,10 +51,7 @@ void test("main home uses SDK CLI description header", async () => {
     },
   });
 
-  assert.match(
-    output,
-    /description: Agent ergonomic wrapper around the configured Linear MCP server/,
-  );
+  assert.match(output, /description: Agent ergonomic Linear CLI/);
   assert.doesNotMatch(output, /description: Linear project dashboard/);
 });
 
@@ -69,7 +63,7 @@ void test("main prints package version flags", async () => {
   }
 });
 
-void test("main exposes update check help without resolving Linear context", async () => {
+void test("main tells how to update without a request to Linear or npm", async () => {
   let called = false;
   const output = await runMain(["update", "--help"], {
     client: {
@@ -82,9 +76,7 @@ void test("main exposes update check help without resolving Linear context", asy
   });
 
   assert.equal(called, false);
-  assert.match(output, /command: update/);
-  assert.match(output, /"--check": Report current vs latest and exit without installing/);
-  assert.match(output, /update --check/);
+  assert.match(output, /npm install -g github:alexshpunt\/linear-axi/);
 });
 
 void test("home uninitialized repo suggests project setup without global issue count", async () => {
