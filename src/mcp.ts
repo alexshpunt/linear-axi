@@ -5,20 +5,67 @@ import { dirname, join } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { isLinearOperation, isReadOnlyOperation } from "./lib/operation-catalog.ts";
+import { mcpToolFailure } from "./lib/mcp-error.ts";
+import { ResourceOperationFailure } from "./lib/resource-failure.ts";
+import { withUnlistedOperations } from "./lib/unlisted-operations.ts";
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 
-import type { InputRecord, McpResult, McpTool } from "./types.ts";
+import {
+  asRecord,
+  isUnknownArray,
+  type InputRecord,
+  type McpResult,
+  type McpTool,
+} from "./types.ts";
+import type { ManagedConnection } from "./managed-connection.ts";
+import type { LinearPreflightCache } from "./preflight-cache.ts";
+import type { McpListWatch } from "./api/watch.ts";
+import {
+  ListToolsResultSchema,
+  CallToolResultSchema,
+  ErrorCode,
+  McpError,
+  type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
 
+// Classify our outgoing protocol envelope, never remote readOnlyHint annotations.
+function mutationRequest(body: RequestInit["body"]): boolean {
+  if (typeof body !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    const messages = isUnknownArray(parsed) ? parsed : [parsed];
+    return messages.some((value) => {
+      const message = asRecord(value);
+      if (message?.method !== "tools/call") return false;
+      const name = asRecord(message.params)?.name;
+      return (
+        name !== "get_workspace" &&
+        !(typeof name === "string" && isLinearOperation(name) && isReadOnlyOperation(name))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
 interface ClientOptions {
   url: string;
   token?: string;
   fetchImpl?: typeof fetch;
   authStorePath?: string;
+  connection?: ManagedConnection;
+  preflightCache?: LinearPreflightCache;
+  /** Told of each freshly loaded tool list and of calls Linear has no tool for. */
+  watch?: McpListWatch;
 }
 
 interface OAuthStore {
@@ -37,7 +84,17 @@ export class LinearMcpClient {
   client: Client | null = null;
   transport: StreamableHTTPClientTransport | null = null;
 
-  constructor({ url, token, fetchImpl, authStorePath }: ClientOptions) {
+  private readonly connection?: ManagedConnection;
+  private readonly preflightCache?: LinearPreflightCache;
+  private readonly watch?: McpListWatch;
+  private tools?: Tool[];
+  private readonly outputValidator = new AjvJsonSchemaValidator();
+
+  constructor(options: ClientOptions) {
+    const { url, token, fetchImpl, authStorePath, connection, preflightCache } = options;
+    this.watch = options.watch;
+    this.preflightCache = preflightCache;
+    this.connection = connection;
     this.url = url;
     this.token = token;
     this.fetchImpl = fetchImpl;
@@ -45,17 +102,40 @@ export class LinearMcpClient {
     this.authProvider = token ? null : new LinearOAuthProvider({ storePath: authStorePath });
   }
 
+  private async transportFetch(
+    input: Parameters<typeof fetch>[0],
+    init?: RequestInit,
+  ): Promise<Response> {
+    const mutation = mutationRequest(init?.body);
+    const options = mutation ? { ...init, redirect: "manual" as const } : init;
+    const response = this.preflightCache
+      ? await this.preflightCache.fetch(input, options, this.fetchImpl ?? fetch)
+      : await (this.fetchImpl ?? fetch)(input, options);
+    if (!mutation || response.ok) return response;
+    // A Response would let the SDK refresh/upscope and resend this mutation.
+    const failure = new StreamableHTTPError(response.status, "LINEAR_MCP_REQUEST_REJECTED");
+    try {
+      await response.body?.cancel();
+    } catch {
+      Object.defineProperty(failure, "cause", {
+        value: new Error("LINEAR_RESPONSE_CLEANUP_FAILED"),
+      });
+    }
+    throw failure;
+  }
   async connect(): Promise<void> {
+    const selected = await this.connection?.bearerToken(false, this.url);
+    const token = selected ?? this.token;
     this.transport = new StreamableHTTPClientTransport(new URL(this.url), {
-      requestInit: this.token ? { headers: { authorization: `Bearer ${this.token}` } } : undefined,
-      authProvider: this.authProvider ?? undefined,
-      fetch: this.fetchImpl,
+      requestInit: token ? { headers: { authorization: `Bearer ${token}` } } : undefined,
+      authProvider: token ? undefined : (this.authProvider ?? undefined),
+      fetch: (input, init) => this.transportFetch(input, init),
     });
     this.client = new Client({ name: "linear-axi", version: "0.1.0" });
     try {
       await this.client.connect(this.transport);
     } catch (error) {
-      if (this.authProvider?.authorizationUrl) {
+      if (!token && this.authProvider?.authorizationUrl) {
         throw Object.assign(new Error("Linear MCP OAuth authorization required"), {
           authorizationUrl: this.authProvider.authorizationUrl,
         });
@@ -65,13 +145,72 @@ export class LinearMcpClient {
   }
 
   async listTools(): Promise<McpTool[]> {
-    await this.ensureConnected();
-    return (await this.client!.listTools()).tools ?? [];
+    const load = async () => {
+      const client = await this.connectedClient();
+      const listed = (await client.listTools()).tools;
+      await this.watch?.listed(listed);
+      return listed;
+    };
+    const tools = this.preflightCache
+      ? await this.preflightCache.get(
+          "tools",
+          load,
+          (value): value is Tool[] =>
+            Array.isArray(value) &&
+            value.length <= 256 &&
+            ListToolsResultSchema.safeParse({ tools: value }).success,
+        )
+      : await load();
+    // Compile cached schemas before any requested operation can be dispatched.
+    for (const tool of tools)
+      if (tool.outputSchema) this.outputValidator.getValidator(tool.outputSchema);
+    this.tools = tools;
+    return withUnlistedOperations(tools);
   }
 
   async callTool(name: string, args: InputRecord): Promise<McpResult> {
-    await this.ensureConnected();
-    return (await this.client!.callTool({ name, arguments: args })) as McpResult;
+    const metadata = this.tools?.find((tool) => tool.name === name);
+    if (metadata?.execution?.taskSupport === "required")
+      throw new McpError(ErrorCode.InvalidRequest, "This tool requires task-based execution");
+    const client = await this.connectedClient();
+    // The SDK callTool validator also applies success schemas to isError payloads.
+    // Validate the protocol envelope here, then validate only successful tool output below.
+    const result = await client
+      .request({ method: "tools/call", params: { name, arguments: args } }, CallToolResultSchema)
+      .catch(async (error: unknown) => {
+        // The server has no such tool, so nothing ran.
+        if (
+          error instanceof McpError &&
+          error.message.endsWith(`MCP error -32602: Tool ${name} not found`)
+        ) {
+          await this.watch?.refused(name);
+          throw new ResourceOperationFailure(
+            "OPERATION",
+            "NOT_OFFERED",
+            undefined,
+            "not-applied",
+            name,
+          );
+        }
+        throw error;
+      });
+    if (result.isError && this.preflightCache) {
+      const failure = mcpToolFailure("OPERATION", result);
+      if (failure.reason === "RATE_LIMITED")
+        await this.preflightCache.rateLimited(this.url, failure.rateLimit ?? {});
+    }
+    // A fresh SDK client has not seen tools/list when metadata came from disk.
+    // Preserve its output-schema contract using the SDK's public validator.
+    if (metadata?.outputSchema && !result.isError) {
+      if (!result.structuredContent)
+        throw new McpError(ErrorCode.InvalidRequest, "Tool response is missing structured content");
+      const validation = this.outputValidator.getValidator(metadata.outputSchema)(
+        result.structuredContent,
+      );
+      if (!validation.valid)
+        throw new McpError(ErrorCode.InvalidParams, "Invalid structured tool response");
+    }
+    return result;
   }
 
   async finishAuth(code: string): Promise<void> {
@@ -92,8 +231,18 @@ export class LinearMcpClient {
     await this.transport?.close();
   }
 
+  private async connectedClient(): Promise<Client> {
+    await this.ensureConnected();
+    const client = this.client;
+    if (!client) throw new Error("Linear MCP client is not connected");
+    return client;
+  }
+
   async ensureConnected(): Promise<void> {
+    await this.connection?.assertEpoch();
     if (!this.client) await this.connect();
+    // Connection initialization may await network I/O while another process signs out.
+    await this.connection?.assertEpoch();
   }
 }
 
@@ -180,7 +329,8 @@ export class LinearOAuthProvider implements OAuthClientProvider {
 
   async readStore(): Promise<OAuthStore> {
     try {
-      return JSON.parse(await readFile(this.storePath, "utf8"));
+      const value: unknown = JSON.parse(await readFile(this.storePath, "utf8"));
+      return asRecord(value) ?? {};
     } catch {
       return {};
     }
@@ -197,10 +347,7 @@ export class LinearOAuthProvider implements OAuthClientProvider {
   }
 }
 
-function defaultAuthStorePath(): string {
-  return join(
-    process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"),
-    "linear-axi",
-    "oauth.json",
-  );
+/** The OAuth store of the environment a command runs with, not of the process that hosts it. */
+export function defaultAuthStorePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "linear-axi", "oauth.json");
 }

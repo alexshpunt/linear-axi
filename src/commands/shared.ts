@@ -1,8 +1,10 @@
+import { mcpToolFailure } from "#axi/lib/mcp-error.ts";
 import { basename, resolve } from "node:path";
-import { AxiError, usage } from "../args.ts";
-import { renderToon } from "../format.ts";
-import { formatCommandArg, TOOL_BOOLEAN_FLAGS } from "../lib/cli-helpers.ts";
-import { sanitizeDocument } from "../lib/linear-format.ts";
+import { textVersion } from "./text-edit.ts";
+import { AxiError, usage } from "#axi/args.ts";
+import { renderToon } from "#axi/format.ts";
+import { formatCommandArg, TOOL_BOOLEAN_FLAGS } from "#axi/lib/cli-helpers.ts";
+import { sanitizeDocument } from "#axi/lib/linear-format.ts";
 import {
   asArray,
   callAvailableTool,
@@ -10,13 +12,29 @@ import {
   hasTool,
   isUnknownToolError,
   mutationData,
-} from "../lib/mcp-tools.ts";
-import { projectMatches } from "../lib/project-match.ts";
-import { findGitRoot } from "../lib/repo-project.ts";
+} from "#axi/lib/mcp-tools.ts";
+import { projectMatches } from "#axi/lib/project-match.ts";
+import { findGitRoot } from "#axi/lib/repo-project.ts";
+import { valueText } from "#axi/lib/value-text.ts";
+import {
+  asRecord,
+  isRecord,
+  isUnknownArray,
+  OWN_REFUSAL,
+  type InputRecord,
+  type ParsedFlags,
+  type Runtime,
+} from "#axi/types.ts";
+import { resourceOperationFailure, type ResourceFailureReason } from "#axi/lib/resource-failure.ts";
 
 export const DEFAULT_LIMIT = 50;
+const TRANSPORT_REASONS = new Set<ResourceFailureReason>([
+  "CONNECT_FAILED",
+  "CONNECTION_FAILED",
+  "TIMEOUT",
+]);
 
-export const LIST_TOOL_ALIASES = {
+export const LIST_TOOL_ALIASES: Record<string, readonly string[] | undefined> = {
   issues: ["list_issues"],
   issue: ["list_issues"],
   projects: ["list_projects"],
@@ -64,7 +82,7 @@ export const LIST_CONTINUATION_FLAGS = [
   "all-projects",
 ];
 
-export async function getIssueDetail(id, runtime) {
+export async function getIssueDetail(id: string, runtime: Runtime) {
   return getDetailWithListFallback(runtime, {
     detailTool: "get_issue",
     detailArgs: { id },
@@ -75,14 +93,14 @@ export async function getIssueDetail(id, runtime) {
   });
 }
 
-export async function ensureIssueExists(id, runtime) {
+export async function ensureIssueExists(id: string, runtime: Runtime) {
   return requireExistingDetail(getIssueDetail(id, runtime), "issue", id, [
     `Run \`linear-axi issues list --query ${formatCommandArg(id)}\` to search for the issue`,
     'Run `linear-axi issues create --title "Title" --team "<team>"` to create a new issue',
   ]);
 }
 
-export async function ensureIssueDoesNotExist(title, team, runtime) {
+export async function ensureIssueDoesNotExist(title: string, team: string, runtime: Runtime) {
   await ensureNamedResourceDoesNotExist(runtime, {
     resource: "issue",
     listTool: "list_issues",
@@ -90,7 +108,7 @@ export async function ensureIssueDoesNotExist(title, team, runtime) {
     query: title,
     team,
     name: (issue) => issue.title,
-    id: (issue) => issue.identifier ?? issue.id ?? "<id>",
+    id: (issue) => valueText(issue.identifier ?? issue.id ?? "<id>"),
     help: (id) => [
       `Run \`linear-axi issues view ${id}\` to inspect the existing issue`,
       `Run \`linear-axi issues update --id ${id} --state "<state>"\` to edit it`,
@@ -99,7 +117,7 @@ export async function ensureIssueDoesNotExist(title, team, runtime) {
   });
 }
 
-export async function getProjectDetail(id, runtime) {
+export async function getProjectDetail(id: string, runtime: Runtime) {
   return getDetailWithListFallback(runtime, {
     detailTool: "get_project",
     detailArgs: { query: id },
@@ -113,14 +131,14 @@ export async function getProjectDetail(id, runtime) {
   });
 }
 
-export async function ensureProjectExists(id, runtime) {
+export async function ensureProjectExists(id: string, runtime: Runtime) {
   return requireExistingDetail(getProjectDetail(id, runtime), "project", id, [
     `Run \`linear-axi projects list --query ${formatCommandArg(id)} --fields id,name,status\` to search for the project`,
     'Run `linear-axi projects create --name "Roadmap" --team "<team>"` to create a new project',
   ]);
 }
 
-export async function ensureProjectDoesNotExist(name, team, runtime) {
+export async function ensureProjectDoesNotExist(name: string, team: string, runtime: Runtime) {
   await ensureNamedResourceDoesNotExist(runtime, {
     resource: "project",
     listTool: "list_projects",
@@ -128,7 +146,7 @@ export async function ensureProjectDoesNotExist(name, team, runtime) {
     query: name,
     team,
     name: (project) => project.name,
-    id: (project) => project.id ?? project.slugId ?? "<id>",
+    id: (project) => valueText(project.id ?? project.slugId ?? "<id>"),
     help: (id) => [
       `Run \`linear-axi projects list --query ${formatCommandArg(name)} --full\` to inspect matching projects`,
       `Run \`linear-axi projects update --id ${id} --summary "Updated scope"\` to edit it`,
@@ -137,7 +155,7 @@ export async function ensureProjectDoesNotExist(name, team, runtime) {
   });
 }
 
-export function projectSaveToolArgs(toolName, args) {
+export function projectSaveToolArgs(toolName: string, args: InputRecord): InputRecord {
   if (toolName !== "save_project") return args;
   const { team, teamId, ...projectArgs } = args;
   const teamRef = teamId ?? team;
@@ -148,25 +166,59 @@ export function projectSaveToolArgs(toolName, args) {
   };
 }
 
-export async function renderMutation(runtime, options) {
-  const result = options.toolNames
-    ? await callAvailableTool(runtime, options.toolNames, options.argsForTool ?? options.args)
-    : await runtime.client.callTool(options.tool, options.args);
+type MutationArgs =
+  | { tool: string; args: InputRecord }
+  | { toolNames: readonly string[]; args: InputRecord | ((tool: string) => InputRecord) };
+
+type MutationOptions = MutationArgs & {
+  help: string[];
+  render: (value: unknown) => InputRecord;
+};
+
+export async function renderMutation(runtime: Runtime, options: MutationOptions): Promise<string> {
+  const result =
+    "toolNames" in options
+      ? await callAvailableTool(runtime, options.toolNames, options.args)
+      : await runtime.client.callTool(options.tool, options.args);
+  if (result.isError) {
+    // Our own sentence says what to change; Linear's words are never shown.
+    const own = result[OWN_REFUSAL];
+    if (own) throw new AxiError("operational", own, options.help);
+    throw mcpToolFailure("OPERATION", result);
+  }
   return renderToon(options.render(mutationData(result, options.help)));
 }
 
-export function renderDetailView(options) {
-  if (options.full) return renderToon({ [options.resource]: options.detail });
+interface DetailViewOptions<Resource extends string> {
+  resource: Resource;
+  detail: unknown;
+  full: boolean;
+  compact: (detail: unknown) => { truncated: boolean } & Record<Resource, unknown>;
+  fullCommand: string;
+  /** The saved text of the resource; its version is shown only together with the complete text. */
+  text: unknown;
+}
+
+/** What a view shows so that a later update can replace this text. */
+export function shownVersion(text: unknown): { textVersion?: string } {
+  return typeof text === "string" && text ? { textVersion: textVersion(text) } : {};
+}
+
+export function renderDetailView<Resource extends string>(
+  options: DetailViewOptions<Resource>,
+): string {
+  const version = shownVersion(options.text);
+  if (options.full) return renderToon({ [options.resource]: options.detail, ...version });
   const compact = options.compact(options.detail);
   return renderToon({
     [options.resource]: compact[options.resource],
     ...(compact.truncated
       ? { help: [`Run \`${options.fullCommand}\` to show the complete ${options.resource}`] }
-      : {}),
+      : version),
   });
 }
 
-export async function getDocumentDetail(id, runtime) {
+export async function getDocumentDetail(id: string, runtime: Runtime) {
   return getDetailWithListFallback(runtime, {
     detailTool: "get_document",
     detailArgs: { id },
@@ -178,7 +230,23 @@ export async function getDocumentDetail(id, runtime) {
   });
 }
 
-async function getDetailWithListFallback(runtime, options) {
+interface DetailOptions {
+  detailTool: string;
+  detailArgs: InputRecord;
+  listTool: string;
+  listArgs: InputRecord;
+  identityFields: readonly string[];
+  requireKnownDetailTool?: boolean;
+  fallbackOnBlankDetail?: boolean;
+  detailMatches?: (value: unknown) => boolean;
+  matches: (item: InputRecord) => boolean;
+  transform?: (value: unknown) => unknown;
+}
+
+async function getDetailWithListFallback(
+  runtime: Runtime,
+  options: DetailOptions,
+): Promise<unknown> {
   const knownToolNames = options.requireKnownDetailTool
     ? new Set(
         (typeof runtime.client.listTools === "function"
@@ -190,7 +258,7 @@ async function getDetailWithListFallback(runtime, options) {
   const hasListTool = () =>
     knownToolNames ? knownToolNames.has(options.listTool) : hasTool(runtime, options.listTool);
 
-  if (!options.requireKnownDetailTool || knownToolNames.has(options.detailTool)) {
+  if (!options.requireKnownDetailTool || knownToolNames?.has(options.detailTool)) {
     try {
       const detailed = options.requireKnownDetailTool
         ? await runtime.client.callTool(options.detailTool, options.detailArgs)
@@ -214,18 +282,32 @@ async function getDetailWithListFallback(runtime, options) {
   return detailResult(match, options);
 }
 
-function detailResult(detail, options) {
+function detailResult(detail: unknown, options: DetailOptions): unknown {
   return options.transform ? options.transform(detail) : detail;
 }
 
-async function ensureNamedResourceDoesNotExist(runtime, options) {
+interface NamedResourceOptions {
+  resource: string;
+  listTool: string;
+  listArgs: InputRecord;
+  query: string;
+  team: string;
+  name: (item: InputRecord) => unknown;
+  id: (item: InputRecord) => string;
+  help: (id: string) => string[];
+}
+
+async function ensureNamedResourceDoesNotExist(
+  runtime: Runtime,
+  options: NamedResourceOptions,
+): Promise<void> {
   const listed = await runtime.client.callTool(options.listTool, options.listArgs);
   const match = asArray(extractData(listed)).find((item) => {
     return isSameText(options.name(item), options.query) && belongsToTeam(item, options.team);
   });
   if (!match) return;
   const id = options.id(match);
-  const name = options.name(match) ?? options.query;
+  const name = valueText(options.name(match) ?? options.query);
   throw new AxiError(
     "operational",
     `${options.resource} already exists: ${id} ${name}`,
@@ -233,20 +315,29 @@ async function ensureNamedResourceDoesNotExist(runtime, options) {
   );
 }
 
-export async function ensureDocumentExists(id, runtime) {
+export async function ensureDocumentExists(id: string, runtime: Runtime) {
   return requireExistingDetail(getDocumentDetail(id, runtime), "document", id, [
     `Run \`linear-axi documents list --query ${formatCommandArg(id)} --fields id,title,updatedAt\` to search for the document`,
     'Run `linear-axi documents create --title "Spec" --team "<team>"` to create a new document',
   ]);
 }
 
-async function requireExistingDetail(detailPromise, resource, id, help) {
+async function requireExistingDetail(
+  detailPromise: Promise<unknown>,
+  resource: string,
+  id: string,
+  help: string[],
+): Promise<unknown> {
   const detail = await detailPromise;
   if (!detail) throw notFound(resource, id, help);
   return detail;
 }
 
-export async function ensureMilestoneExists(project, id, runtime) {
+export async function ensureMilestoneExists(
+  project: string,
+  id: string,
+  runtime: Runtime,
+): Promise<unknown> {
   const result = await runtime.client.callTool("get_milestone", { project, query: id });
   const milestone = extractData(result);
   if (!milestone || isEmptyContainer(milestone)) {
@@ -258,7 +349,7 @@ export async function ensureMilestoneExists(project, id, runtime) {
   return milestone;
 }
 
-export function rejectUnsupportedCommentFlags(parsed) {
+export function rejectUnsupportedCommentFlags(parsed: ParsedFlags) {
   const unsupported = [
     "issueId",
     "project",
@@ -279,42 +370,47 @@ export function rejectUnsupportedCommentFlags(parsed) {
   }
 }
 
-export function normalizeError(error) {
+export function normalizeError(error: unknown) {
   if (error instanceof AxiError) return error;
-  if (error?.authorizationUrl) {
+  if (hasAuthorizationUrl(error)) {
     return new AxiError("operational", "Linear MCP OAuth authorization required", [
-      "Run `linear-axi auth login`",
-      "Open the authorization URL and finish with `linear-axi auth finish --code <code>`",
+      "Ask the user to run `linear-axi accounts add <name>`",
     ]);
   }
+  // A transport cause gets a closed code such as LINEAR_OPERATION_CONNECT_FAILED instead of
+  // raw exception text like "fetch failed". Other causes keep their established messages.
+  // The effect stays with the caller, which knows whether a mutation was dispatched.
+  const failure = resourceOperationFailure("OPERATION", error);
+  if (TRANSPORT_REASONS.has(failure.reason)) return failure;
   return new AxiError("operational", mcpErrorMessage(error), [
     "Run `linear-axi issues list --assignee me` to verify Linear access",
-    "Run `linear-axi auth login` to authorize the default Linear MCP endpoint",
+    "Run `linear-axi accounts` to see the active account",
   ]);
 }
 
-export function notFound(resource, id, help = []) {
+export function notFound(resource: string, id: string, help: string[] = []) {
   return new AxiError("not_found", `${resource} not found: ${id}`, help);
 }
 
-export function mcpErrorMessage(error) {
-  if (error?.authorizationUrl) {
+export function mcpErrorMessage(error: unknown): string {
+  if (hasAuthorizationUrl(error)) {
     return "Linear MCP OAuth authorization required";
   }
-  const message = error && typeof error.message === "string" ? error.message : String(error);
+  const record = asRecord(error);
+  const message = typeof record?.message === "string" ? record.message : valueText(error);
   if (/unauthorized|401|invalid_token|access token/i.test(message)) {
     return "Linear MCP authentication failed";
   }
   return message;
 }
 
-export async function workspaceName(cwd) {
+export async function workspaceName(cwd: string) {
   const root = await findGitRoot(cwd);
   return basename(root ?? resolve(cwd));
 }
 
-export function pluralName(name) {
-  const names = {
+export function pluralName(name: string): string {
+  const names: Record<string, string | undefined> = {
     issue: "issues",
     project: "projects",
     team: "teams",
@@ -325,41 +421,44 @@ export function pluralName(name) {
   return names[name] ?? name;
 }
 
-function isSameText(left, right) {
+function isSameText(left: unknown, right: unknown) {
   return (
-    String(left ?? "")
+    valueText(left ?? "")
       .trim()
       .toLocaleLowerCase() ===
-    String(right ?? "")
+    valueText(right ?? "")
       .trim()
       .toLocaleLowerCase()
   );
 }
 
-function isEmptyContainer(value) {
-  return value && typeof value === "object" && Object.keys(value).length === 0;
+function isEmptyContainer(value: unknown) {
+  return value !== null && typeof value === "object" && Object.keys(value).length === 0;
 }
 
-function isBlankDetail(value, identityFields) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+function isBlankDetail(value: unknown, identityFields: readonly string[]) {
+  if (!isRecord(value)) return false;
   return identityFields.every((field) => !hasText(value[field]));
 }
 
-function hasText(value) {
-  return String(value ?? "").trim() !== "";
+function hasText(value: unknown) {
+  return valueText(value ?? "").trim() !== "";
 }
 
-function belongsToTeam(item, team) {
-  if (team === undefined || team === null || team === "") return true;
+function belongsToTeam(item: InputRecord, team: string) {
+  if (!team) return true;
+  const groupKeys = (value: unknown): unknown[] => {
+    const group = asRecord(value);
+    return [value, group?.id, group?.key, group?.name];
+  };
   const candidates = [
-    item.team,
-    item.team?.id,
-    item.team?.key,
-    item.team?.name,
+    ...groupKeys(item.team),
     item.teamId,
-    ...(Array.isArray(item.teams)
-      ? item.teams.flatMap((entry) => [entry, entry?.id, entry?.key, entry?.name])
-      : []),
+    ...(isUnknownArray(item.teams) ? item.teams.flatMap(groupKeys) : []),
   ];
   return candidates.some((candidate) => isSameText(candidate, team));
+}
+
+function hasAuthorizationUrl(error: unknown): boolean {
+  return Boolean(asRecord(error)?.authorizationUrl);
 }

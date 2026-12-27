@@ -1,9 +1,12 @@
-import { parseFlags, usage } from "../args.ts";
-import { renderToon } from "../format.ts";
-import { asArray, callAvailableTool, extractData } from "../lib/mcp-tools.ts";
+import { parseFlags, usage } from "#axi/args.ts";
+import { renderToon } from "#axi/format.ts";
+import { asArray, callAvailableTool, extractData } from "#axi/lib/mcp-tools.ts";
 import { resourceOperationCommand } from "./resource-operations.ts";
 import { childrenCommand } from "./children.ts";
-import type { Runtime } from "../types.ts";
+import { searchScopeCommand } from "./search-scope.ts";
+import { asRecord, isRecord, isUnknownArray, type InputRecord, type Runtime } from "#axi/types.ts";
+import { valueText } from "#axi/lib/value-text.ts";
+import { optionalText } from "./command-input.ts";
 
 // Each entry is a confirmed read-only MCP operation, not a user-selected tool name.
 const LISTS = {
@@ -23,38 +26,46 @@ const GETS = {
   attachments: { tool: "get_attachment", key: "id" },
 } as const;
 
-function object(value: unknown): Record<string, any> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("LINEAR_INVALID_RESPONSE");
-  return value as Record<string, any>;
+function object(value: unknown): InputRecord {
+  if (!isRecord(value)) throw new Error("LINEAR_INVALID_RESPONSE");
+  return value;
+}
+
+function ownEntry<T extends object>(entries: T, name: string): T[keyof T] | undefined {
+  return Object.hasOwn(entries, name) ? entries[name as keyof T] : undefined;
 }
 
 async function readTool(runtime: Runtime, name: string, args: Record<string, unknown>) {
   try {
     const result = await callAvailableTool(runtime, [name], args);
-    if (result?.isError) throw new Error("LINEAR_RESOURCE_FAILED");
+    if (result.isError) throw new Error("LINEAR_RESOURCE_FAILED");
     return extractData(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (/OAuth authorization required|authentication required|unauthorized/iu.test(message))
-      throw new Error("LINEAR_AUTH_REQUIRED");
+      throw new Error("LINEAR_AUTH_REQUIRED", { cause: error });
     if (error && typeof error === "object" && "toolUnavailable" in error)
-      throw new Error("LINEAR_RESOURCE_UNSUPPORTED");
-    throw new Error("LINEAR_RESOURCE_FAILED");
+      throw new Error("LINEAR_RESOURCE_UNSUPPORTED", { cause: error });
+    throw new Error("LINEAR_RESOURCE_FAILED", { cause: error });
   }
 }
 /** Bounded API directory lookup and explicit resource reads using the existing MCP authorization. */
 export async function resourceCommand(args: string[], runtime: Runtime): Promise<string> {
   if (args[0] === "children") return childrenCommand(args.slice(1), runtime);
+  if (args[0] === "scope") return searchScopeCommand(args.slice(1), runtime);
   if (args[0] === "capabilities" || args[0] === "invoke")
     return resourceOperationCommand(args, runtime);
   const parsed = parseFlags(args, {
     boolean: ["help"],
-    example: "resources list teams --query LPT --workspace alexshpunt",
+    example: "resources list teams --query ENG --workspace example",
   });
   if (parsed.help)
     return "usage: linear-axi resources <list|view> <teams|users|labels|cycles|statuses|milestones|releases|views|attachments> [id] --workspace <slug> [--query <text>] [--scope <parent>] [--limit 50] [--cursor <cursor>]\nusage: linear-axi resources capabilities --workspace <slug>\nusage: linear-axi resources invoke <approved-operation> --workspace <slug> --input-file <local-json-file>\ndescription: List/view are read-only API directories, not global full-text search. Cycles/statuses require a team; milestones require a project. Capabilities/invoke are internal schema-validated provider transport; the caller owns approval and resource verification.\n";
   const [action, kind, id] = parsed.positionals;
+  const workspace = optionalText(parsed.workspace);
+  const cursorFlag = optionalText(parsed.cursor);
+  const scope = optionalText(parsed.scope);
+  const query = optionalText(parsed.query);
   const allowed = new Set([
     "positionals",
     "help",
@@ -65,14 +76,15 @@ export async function resourceCommand(args: string[], runtime: Runtime): Promise
     "cursor",
   ]);
   if (
-    !["list", "view"].includes(action) ||
+    (action !== "list" && action !== "view") ||
     !Object.keys(parsed).every((key) => allowed.has(key)) ||
-    !/^[A-Za-z0-9_-]+$/.test(parsed.workspace ?? "") ||
+    workspace === undefined ||
+    !/^[A-Za-z0-9_-]+$/u.test(workspace) ||
     parsed.positionals.length > (action === "view" ? 3 : 2)
   )
     throw usage("invalid resource query");
-  const config = Object.hasOwn(LISTS, kind) ? LISTS[kind] : undefined;
-  const get = Object.hasOwn(GETS, kind) ? GETS[kind] : undefined;
+  const config = ownEntry(LISTS, kind);
+  const get = ownEntry(GETS, kind);
   if (!config && !(action === "view" && get)) throw new Error("LINEAR_RESOURCE_UNSUPPORTED");
   const first = parsed.limit === undefined ? 50 : Number(parsed.limit);
   if (
@@ -80,13 +92,12 @@ export async function resourceCommand(args: string[], runtime: Runtime): Promise
     first < 1 ||
     first > 50 ||
     (parsed.cursor !== undefined &&
-      (!parsed.cursor || parsed.cursor.length > 1024 || /[\r\n]/.test(parsed.cursor)))
+      (!cursorFlag || cursorFlag.length > 1024 || /[\r\n]/u.test(cursorFlag)))
   )
     throw usage("invalid resource pagination");
   // Verify this principal's workspace before using any UUID supplied by another provider.
-  const workspace = object(await readTool(runtime, "get_workspace", {}));
-  if (workspace.url !== `https://linear.app/${parsed.workspace}`)
-    throw new Error("LINEAR_IDENTITY_MISMATCH");
+  const owner = object(await readTool(runtime, "get_workspace", {}));
+  if (owner.url !== `https://linear.app/${workspace}`) throw new Error("LINEAR_IDENTITY_MISMATCH");
   if (action === "view" && get) {
     if (!id) throw usage("resource id is required");
     const detail = object(
@@ -97,33 +108,31 @@ export async function resourceCommand(args: string[], runtime: Runtime): Promise
     );
     if (kind !== "attachments" && detail.id !== id) throw new Error("LINEAR_IDENTITY_MISMATCH");
     return renderToon({
-      resource: { workspace: parsed.workspace, kind, data: JSON.stringify(detail) },
+      resource: { workspace, kind, data: JSON.stringify(detail) },
     });
   }
   if (!config) throw new Error("LINEAR_RESOURCE_UNSUPPORTED");
-  if (["cycles", "statuses", "milestones"].includes(kind) && !parsed.scope)
+  if (["cycles", "statuses", "milestones"].includes(kind) && !scope)
     throw new Error("LINEAR_PARENT_SCOPE_REQUIRED");
-  if (!config.paginated && parsed.cursor) throw usage("this directory does not accept a cursor");
+  if (!config.paginated && cursorFlag) throw usage("this directory does not accept a cursor");
   const data = await readTool(runtime, config.tool, {
-    ...(config.paginated
-      ? { limit: first, ...(parsed.cursor ? { cursor: parsed.cursor } : {}) }
-      : {}),
-    ...(config.query && parsed.query ? { [config.query]: parsed.query } : {}),
-    ...(config.parent && parsed.scope ? { [config.parent]: parsed.scope } : {}),
+    ...(config.paginated ? { limit: first, ...(cursorFlag ? { cursor: cursorFlag } : {}) } : {}),
+    ...(config.query && query ? { [config.query]: query } : {}),
+    ...(config.parent && scope ? { [config.parent]: scope } : {}),
   });
-  const rows = (
-    Array.isArray(data?.releases)
-      ? data.releases
-      : Array.isArray(data?.customViews)
-        ? data.customViews
-        : asArray(data)
-  ).map(object);
-  const info = Array.isArray(data) ? {} : object(data);
-  const cursor = info.endCursor ?? info.cursor ?? info.pageInfo?.endCursor;
-  const hasMore = info.hasNextPage ?? info.pageInfo?.hasNextPage ?? false;
+  const info = isUnknownArray(data) ? {} : object(data);
+  const custom = isUnknownArray(info.releases)
+    ? info.releases
+    : isUnknownArray(info.customViews)
+      ? info.customViews
+      : undefined;
+  const rows = custom === undefined ? asArray(data) : custom.map(object);
+  const pageInfo = asRecord(info.pageInfo);
+  const cursor = info.endCursor ?? info.cursor ?? pageInfo?.endCursor;
+  const hasMore = info.hasNextPage ?? pageInfo?.hasNextPage ?? false;
   if (
     typeof hasMore !== "boolean" ||
-    (hasMore && (typeof cursor !== "string" || !cursor || cursor === parsed.cursor))
+    (hasMore && (typeof cursor !== "string" || !cursor || cursor === cursorFlag))
   )
     throw new Error("LINEAR_INVALID_RESPONSE");
   if (action === "view") {
@@ -133,21 +142,21 @@ export async function resourceCommand(args: string[], runtime: Runtime): Promise
         hasMore || rows.length > first ? "LINEAR_LOOKUP_INCOMPLETE" : "LINEAR_NOT_FOUND",
       );
     return renderToon({
-      resource: { workspace: parsed.workspace, kind, data: JSON.stringify(detail) },
+      resource: { workspace, kind, data: JSON.stringify(detail) },
     });
   }
   // Unfiltered parent lists are matched only within this returned page, with explicit coverage.
   const matching =
-    config.query || !parsed.query
+    config.query || !query
       ? rows
       : rows.filter((row) =>
-          String(row.name ?? row.title ?? "")
+          valueText(row.name ?? row.title ?? "")
             .toLocaleLowerCase()
-            .includes(String(parsed.query).toLocaleLowerCase()),
+            .includes(query.toLocaleLowerCase()),
         );
   return renderToon({
     directory: {
-      workspace: parsed.workspace,
+      workspace,
       kind,
       items: matching.slice(0, first).map((row) => ({
         id: row.id,

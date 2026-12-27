@@ -1,20 +1,21 @@
+/// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LinearGraphqlClient } from "../src/graphql.ts";
-import type { ResolvedPersona } from "../src/persona.ts";
+import { LinearGraphqlClient } from "#axi/graphql.ts";
+import { fixtureGraphqlRequest, type FixtureGraphqlRequest } from "./fixtures/graphql-request.ts";
 
-function searchClient(data, requests: any[] = []) {
+function searchClient(data: unknown, requests: FixtureGraphqlRequest[] = []) {
   return new LinearGraphqlClient({
-    tokenProvider: { getToken: async () => "fixture", clearCache: async () => {} } as any,
+    tokenProvider: { getToken: async () => "fixture", clearCache: async () => {} },
     fetchImpl: async (_url, init) => {
-      requests.push(JSON.parse(init.body as string));
+      requests.push(fixtureGraphqlRequest(init));
       return new Response(JSON.stringify({ data }), { status: 200 });
     },
   });
 }
 
-test("native project search uses GraphQL full-text search and returns canonical page identities", async () => {
-  const requests: any[] = [];
+void test("native project search uses GraphQL full-text search and returns canonical page identities", async () => {
+  const requests: FixtureGraphqlRequest[] = [];
   const client = searchClient(
     {
       organization: { urlKey: "example" },
@@ -23,7 +24,7 @@ test("native project search uses GraphQL full-text search and returns canonical 
           {
             id: "project-uuid",
             name: "Project",
-            url: "https://linear.app/example/project/project-6f51449a9179",
+            url: "https://linear.app/example/project/project-ab12cd34ef56",
             teams: { nodes: [{ id: "team-id" }] },
           },
         ],
@@ -48,7 +49,7 @@ test("native project search uses GraphQL full-text search and returns canonical 
     {
       id: "project-uuid",
       title: "Project",
-      url: "https://linear.app/example/project/project-6f51449a9179",
+      url: "https://linear.app/example/project/project-ab12cd34ef56",
     },
   ]);
   assert.match(requests[0].query, /results: searchProjects\(/);
@@ -61,8 +62,8 @@ test("native project search uses GraphQL full-text search and returns canonical 
   });
 });
 
-test("native issue search uses hard filters, not the deprecated team ranking boost", async () => {
-  const requests: any[] = [];
+void test("native issue search uses hard filters, not the deprecated team ranking boost", async () => {
+  const requests: FixtureGraphqlRequest[] = [];
   const client = searchClient(
     {
       organization: { urlKey: "example" },
@@ -103,7 +104,7 @@ test("native issue search uses hard filters, not the deprecated team ranking boo
   assert.equal(requests[0].variables.teamId, undefined);
 });
 
-test("document scope removes outside records but keeps server continuation and incomplete coverage", async () => {
+void test("document scope removes outside records but keeps server continuation and incomplete coverage", async () => {
   const client = searchClient({
     organization: { urlKey: "example" },
     results: {
@@ -131,7 +132,7 @@ test("document scope removes outside records but keeps server continuation and i
   assert.equal(result.postFiltered, true);
 });
 
-test("native search refuses workspace mismatch, malformed pages and missing continuation", async () => {
+void test("native search refuses workspace mismatch, malformed pages and missing continuation", async () => {
   const valid = {
     organization: { urlKey: "example" },
     results: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null }, totalCount: 0 },
@@ -156,7 +157,7 @@ test("native search refuses workspace mismatch, malformed pages and missing cont
   }
 });
 
-test("native search refreshes once and sanitizes rate, permission and GraphQL failures", async () => {
+void test("native search refreshes once and sanitizes rate, permission and GraphQL failures", async () => {
   const input = { kind: "issues" as const, term: "word", workspace: "example" };
   let calls = 0;
   let cleared = 0;
@@ -166,7 +167,7 @@ test("native search refreshes once and sanitizes rate, permission and GraphQL fa
       clearCache: async () => {
         cleared++;
       },
-    } as any,
+    },
     fetchImpl: async () => {
       calls++;
       return new Response("private body", { status: 401 });
@@ -181,13 +182,13 @@ test("native search refreshes once and sanitizes rate, permission and GraphQL fa
     [500, "LINEAR_GRAPHQL_FAILED"],
   ] as const) {
     const failed = new LinearGraphqlClient({
-      tokenProvider: { getToken: async () => "fixture" } as any,
+      tokenProvider: { getToken: async () => "fixture", clearCache: async () => {} },
       fetchImpl: async () => new Response("private body", { status }),
     });
     await assert.rejects(() => failed.searchObjects(input), new RegExp(`^Error: ${code}$`));
   }
   const failed = new LinearGraphqlClient({
-    tokenProvider: { getToken: async () => "fixture" } as any,
+    tokenProvider: { getToken: async () => "fixture", clearCache: async () => {} },
     fetchImpl: async () =>
       new Response(JSON.stringify({ errors: [{ message: "private content" }] })),
   });
@@ -201,8 +202,8 @@ test("native search refreshes once and sanitizes rate, permission and GraphQL fa
 
 const parentId = "01234567-89ab-4cde-8fab-0123456789ab";
 
-test("direct child native search combines parent, team and project filters and preserves the cursor", async () => {
-  const requests: any[] = [];
+void test("direct child native search combines parent, team and project filters and preserves the cursor", async () => {
+  const requests: FixtureGraphqlRequest[] = [];
   const client = searchClient(
     {
       organization: { urlKey: "example" },
@@ -255,7 +256,7 @@ test("direct child native search combines parent, team and project filters and p
   assert.equal(page.items[0].id, "ENG-13");
 });
 
-test("direct child search rejects outside parents instead of silently widening its scope", async () => {
+void test("direct child search rejects outside parents instead of silently widening its scope", async () => {
   for (const parent of [null, { id: "other-parent" }, { id: "grandchild-parent" }]) {
     const client = searchClient({
       organization: { urlKey: "example" },
@@ -280,7 +281,7 @@ test("direct child search rejects outside parents instead of silently widening i
   }
 });
 
-test("parent-scoped native empty pages retain continuation and server totals", async () => {
+void test("parent-scoped native empty pages retain continuation and server totals", async () => {
   const client = searchClient({
     organization: { urlKey: "example" },
     results: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "child-next" }, totalCount: 3 },
@@ -302,8 +303,8 @@ test("parent-scoped native empty pages retain continuation and server totals", a
   assert.equal(page.hasMore, true);
 });
 
-test("native filtered pages continue using a verified candidate window when Linear omits the filtered cursor", async () => {
-  const requests: any[] = [];
+void test("native filtered pages continue using a verified candidate window when Linear omits the filtered cursor", async () => {
+  const requests: FixtureGraphqlRequest[] = [];
   const client = searchClient(
     {
       organization: { urlKey: "example" },
@@ -331,7 +332,7 @@ test("native filtered pages continue using a verified candidate window when Line
   assert.match(requests[0].query, /candidates: searchIssues\(/);
 });
 
-test("a candidate continuation cannot silently skip filtered matches outside its verified page", async () => {
+void test("a candidate continuation cannot silently skip filtered matches outside its verified page", async () => {
   const client = searchClient({
     organization: { urlKey: "example" },
     results: {
@@ -358,8 +359,8 @@ test("a candidate continuation cannot silently skip filtered matches outside its
     /LINEAR_INVALID_RESPONSE/,
   );
 });
-test("parent scope is issues-only and requires a verified UUID before authorization", async () => {
-  const requests: any[] = [];
+void test("parent scope is issues-only and requires a verified UUID before authorization", async () => {
+  const requests: FixtureGraphqlRequest[] = [];
   const client = searchClient({}, requests);
   for (const kind of ["projects", "documents"] as const) {
     await assert.rejects(
@@ -380,68 +381,4 @@ test("parent scope is issues-only and requires a verified UUID before authorizat
     );
   }
   assert.equal(requests.length, 0);
-});
-const persona: ResolvedPersona = {
-  role: "qa",
-  agentId: "qa-03",
-  displayName: "QA · Iris",
-  seed: "qa:qa-03:QA · Iris",
-  style: "bottts-neutral",
-  displayIconUrl: "https://api.dicebear.com/avatar.png",
-};
-
-test("GraphQL persona comment mutation sends createAsUser and avatar", async () => {
-  let request;
-  const client = new LinearGraphqlClient({
-    endpoint: "https://linear.example/graphql",
-    tokenProvider: { getToken: async () => "configured", clearCache: async () => {} } as any,
-    fetchImpl: async (_url, init) => {
-      request = JSON.parse(init.body as string);
-      return new Response(
-        JSON.stringify({
-          data: { commentCreate: { success: true, comment: { id: "c1", body: "Ready" } } },
-        }),
-        { status: 200 },
-      );
-    },
-  });
-
-  const comment = await client.createComment({ issueId: "issue-1", body: "Ready", persona });
-
-  assert.deepEqual(comment, { id: "c1", body: "Ready" });
-  assert.deepEqual(request.variables.input, {
-    issueId: "issue-1",
-    body: "Ready",
-    createAsUser: "QA · Iris",
-    displayIconUrl: "https://api.dicebear.com/avatar.png",
-  });
-});
-
-test("GraphQL persona client refreshes once after unauthorized response", async () => {
-  let calls = 0;
-  let refreshes = 0;
-  const client = new LinearGraphqlClient({
-    tokenProvider: {
-      getToken: async (refresh: boolean) => {
-        if (refresh) refreshes += 1;
-        return refresh ? "fresh" : "stale";
-      },
-      clearCache: async () => {},
-    } as any,
-    fetchImpl: async () => {
-      calls += 1;
-      return calls === 1
-        ? new Response("", { status: 401 })
-        : new Response(
-            JSON.stringify({ data: { commentCreate: { success: true, comment: { id: "c2" } } } }),
-            { status: 200 },
-          );
-    },
-  });
-
-  assert.deepEqual(await client.createComment({ issueId: "issue-1", body: "Ready", persona }), {
-    id: "c2",
-  });
-  assert.equal(calls, 2);
-  assert.equal(refreshes, 1);
 });

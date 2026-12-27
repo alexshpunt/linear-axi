@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { main, run } from "../src/cli.ts";
+import { main, run } from "#axi/cli.ts";
+import { AxiError } from "#axi/args.ts";
+import type { InputRecord, MainContext, McpClientLike, Runtime } from "#axi/types.ts";
+import { jsonRecord } from "./fixtures/json.ts";
+import { ResourceOperationFailure } from "#axi/lib/resource-failure.ts";
 
-const packageVersion = JSON.parse(
-  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+const packageManifest = jsonRecord(
+  await readFile(new URL(import.meta.resolve("#axi-package")), "utf8"),
 );
 
-test("top help exposes Linear resource commands", async () => {
+void test("top help exposes Linear resource commands", async () => {
   const output = await run(["--help"], runtime({}));
 
   assert.match(
@@ -23,24 +27,21 @@ test("top help exposes Linear resource commands", async () => {
   assert.doesNotMatch(output, /call <tool>/);
 });
 
-test("main top help includes SDK update built-in", async () => {
+void test("main top help lists the version flags", async () => {
   const output = await runMain(["--help"]);
 
   assert.match(output, /flags\[3\]:/);
   assert.match(output, /-v\/-V\/--version/);
-  assert.match(output, /"built-in":/);
-  assert.match(output, /"update --check": Report current vs latest without installing/);
 });
 
-test("main top-level -h alias renders SDK help", async () => {
+void test("main top-level -h alias renders the help", async () => {
   const output = await runMain(["-h"]);
 
   assert.match(output, /^usage: linear-axi \[command\]/);
-  assert.match(output, /"built-in":/);
   assert.doesNotMatch(output, /Flags must come after the command/);
 });
 
-test("main home uses SDK CLI description header", async () => {
+void test("main home uses SDK CLI description header", async () => {
   const output = await runMain([], {
     cwd: (await makeNoGitTempDir()) ?? process.cwd(),
     client: {
@@ -50,20 +51,19 @@ test("main home uses SDK CLI description header", async () => {
     },
   });
 
-  assert.match(
-    output,
-    /description: Agent ergonomic wrapper around the configured Linear MCP server/,
-  );
+  assert.match(output, /description: Agent ergonomic Linear CLI/);
   assert.doesNotMatch(output, /description: Linear project dashboard/);
 });
 
-test("main prints package version flags", async () => {
+void test("main prints package version flags", async () => {
   for (const flag of ["-v", "-V", "--version"]) {
-    assert.equal(await runMain([flag]), `${packageVersion.version}\n`);
+    const version = packageManifest.version;
+    assert(typeof version === "string");
+    assert.equal(await runMain([flag]), `${version}\n`);
   }
 });
 
-test("main exposes update check help without resolving Linear context", async () => {
+void test("main tells how to update without a request to Linear or npm", async () => {
   let called = false;
   const output = await runMain(["update", "--help"], {
     client: {
@@ -76,12 +76,10 @@ test("main exposes update check help without resolving Linear context", async ()
   });
 
   assert.equal(called, false);
-  assert.match(output, /command: update/);
-  assert.match(output, /"--check": Report current vs latest and exit without installing/);
-  assert.match(output, /update --check/);
+  assert.match(output, /gh release download --repo alexshpunt\/linear-axi .* npm install -g/);
 });
 
-test("home uninitialized repo suggests project setup without global issue count", async () => {
+void test("home uninitialized repo suggests project setup without global issue count", async () => {
   const parent = await mkdtemp(join(tmpdir(), "linear-axi-home-"));
   const repo = join(parent, "linear-axi");
   await mkdir(join(repo, ".git"), { recursive: true });
@@ -120,7 +118,7 @@ test("home uninitialized repo suggests project setup without global issue count"
   assert.doesNotMatch(output, /Global issue/);
 });
 
-test("home does not use project row names as workspace names", async () => {
+void test("home does not use project row names as workspace names", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
 
@@ -137,7 +135,7 @@ test("home does not use project row names as workspace names", async () => {
   assert.doesNotMatch(output, /workspace: Roadmap/);
 });
 
-test("home derives workspace names from Linear project URLs", async () => {
+void test("home derives workspace names from Linear project URLs", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
 
@@ -157,7 +155,7 @@ test("home derives workspace names from Linear project URLs", async () => {
   assert.match(output, /workspace: acme\nproject: not initialized/);
 });
 
-test("home auth errors suggest login before list commands for initialized repos", async () => {
+void test("home auth errors suggest login before list commands for initialized repos", async () => {
   const parent = await mkdtemp(join(tmpdir(), "linear-axi-home-"));
   const repo = join(parent, "linear-axi");
   await mkdir(join(repo, ".git"), { recursive: true });
@@ -171,9 +169,9 @@ test("home auth errors suggest login before list commands for initialized repos"
       callTool: async (name) => {
         if (name === "list_teams")
           return { structuredContent: { teams: [{ workspace: { name: "Acme" } }] } };
-        const error = new Error("auth required");
-        error.authorizationUrl = "https://linear.example/authorize?state=expected-state";
-        throw error;
+        throw Object.assign(new Error("auth required"), {
+          authorizationUrl: "https://linear.example/authorize?state=expected-state",
+        });
       },
     }),
   );
@@ -189,7 +187,7 @@ test("home auth errors suggest login before list commands for initialized repos"
   assert.doesNotMatch(output, /issues list --assignee me --limit 50/);
 });
 
-test("home project uses .linear-project when configured", async () => {
+void test("home project uses .linear-project when configured", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(join(repo, ".linear-project"), JSON.stringify({ project: "Roadmap" }), "utf8");
@@ -214,7 +212,7 @@ test("home project uses .linear-project when configured", async () => {
   assert.match(output, /help\[1\]:/);
 });
 
-test("home warns when configured project is not in the current workspace", async () => {
+void test("home warns when configured project is not in the current workspace", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -261,7 +259,7 @@ test("home warns when configured project is not in the current workspace", async
   );
 });
 
-test("home summarizes project-assigned issues instead of listing rows", async () => {
+void test("home summarizes project-assigned issues instead of listing rows", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(join(repo, ".linear-project"), JSON.stringify({ project: "Roadmap" }), "utf8");
@@ -292,7 +290,7 @@ test("home summarizes project-assigned issues instead of listing rows", async ()
   assert.doesNotMatch(output, /Fix auth/);
 });
 
-test("empty lists render as gh-axi-style empty arrays", async () => {
+void test("empty lists render as gh-axi-style empty arrays", async () => {
   const output = await run(
     ["projects", "list"],
     runtime({
@@ -310,7 +308,7 @@ test("empty lists render as gh-axi-style empty arrays", async () => {
   assert.doesNotMatch(output, /--fields/);
 });
 
-test("empty list continuation hints do not leak across calls", async () => {
+void test("empty list continuation hints do not leak across calls", async () => {
   let calls = 0;
   const client = runtime({
     callTool: async () => {
@@ -329,7 +327,7 @@ test("empty list continuation hints do not leak across calls", async () => {
   assert.match(secondOutput, /help\[1\]:/);
 });
 
-test("projects list uses list_projects wrapper", async () => {
+void test("projects list uses list_projects wrapper", async () => {
   let seen;
   const output = await run(
     ["projects", "list", "--query", "roadmap"],
@@ -362,7 +360,7 @@ test("projects list uses list_projects wrapper", async () => {
   assert.doesNotMatch(output, /--query "<text>"/);
 });
 
-test("list commands support fields and pagination hints", async () => {
+void test("list commands support fields and pagination hints", async () => {
   const output = await run(
     ["projects", "list", "--fields", "id,name,state", "--query", "roadmap", "--limit", "25"],
     runtime({
@@ -388,7 +386,7 @@ test("list commands support fields and pagination hints", async () => {
   );
 });
 
-test("list pagination hints shell-escape unsafe values", async () => {
+void test("list pagination hints shell-escape unsafe values", async () => {
   const output = await run(
     ["projects", "list", "--query", "roadmap $(touch /tmp/axi)'$HOME", "--limit", "25"],
     runtime({
@@ -408,7 +406,7 @@ test("list pagination hints shell-escape unsafe values", async () => {
   );
 });
 
-test("list pagination hints are emitted for cursor-only responses", async () => {
+void test("list pagination hints are emitted for cursor-only responses", async () => {
   const output = await run(
     ["projects", "list", "--limit", "25"],
     runtime({
@@ -426,7 +424,7 @@ test("list pagination hints are emitted for cursor-only responses", async () => 
   assert.match(output, /Run `linear-axi projects list --limit 25 --cursor next-page` to continue/);
 });
 
-test("list pagination hints preserve false boolean filters", async () => {
+void test("list pagination hints preserve false boolean filters", async () => {
   const output = await run(
     ["projects", "list", "--limit", "25", "--includeArchived=false", "--full=false"],
     runtime({
@@ -447,7 +445,7 @@ test("list pagination hints preserve false boolean filters", async () => {
   assert.doesNotMatch(output, /--full false/);
 });
 
-test("list full counts rows inside response envelopes", async () => {
+void test("list full counts rows inside response envelopes", async () => {
   const output = await run(
     ["projects", "list", "--full"],
     runtime({
@@ -466,7 +464,7 @@ test("list full counts rows inside response envelopes", async () => {
   assert.match(output, /projects\[2\]\{id,name\}:/);
 });
 
-test("issues list requires project scope or all-projects in uninitialized repos", async () => {
+void test("issues list requires project scope or all-projects in uninitialized repos", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   let called = false;
@@ -483,7 +481,8 @@ test("issues list requires project scope or all-projects in uninitialized repos"
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "usage");
       assert.match(error.message, /No default Linear project is configured for this repository/);
       assert.deepEqual(error.help, [
@@ -499,7 +498,7 @@ test("issues list requires project scope or all-projects in uninitialized repos"
   assert.equal(called, false);
 });
 
-test("issues list uses list_issues wrapper with explicit all-projects", async () => {
+void test("issues list uses list_issues wrapper with explicit all-projects", async () => {
   let seen;
   const output = await run(
     ["issues", "list", "--assignee", "me", "--all-projects"],
@@ -541,7 +540,7 @@ test("issues list uses list_issues wrapper with explicit all-projects", async ()
   );
 });
 
-test("all-projects bypasses repo default project for issue lists", async () => {
+void test("all-projects bypasses repo default project for issue lists", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -565,14 +564,14 @@ test("all-projects bypasses repo default project for issue lists", async () => {
   assert.deepEqual(seen, { name: "list_issues", args: { assignee: "me", limit: 50 } });
 });
 
-test("all-projects conflicts with explicit project", async () => {
+void test("all-projects conflicts with explicit project", async () => {
   await assert.rejects(
     () => run(["issues", "list", "--project", "Roadmap", "--all-projects"], runtime({})),
     /--project and --all-projects cannot be used together/,
   );
 });
 
-test("documents list requires project scope or all-projects in uninitialized repos", async () => {
+void test("documents list requires project scope or all-projects in uninitialized repos", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   let called = false;
@@ -595,7 +594,7 @@ test("documents list requires project scope or all-projects in uninitialized rep
   assert.equal(called, false);
 });
 
-test("documents list all-projects bypasses repo default project", async () => {
+void test("documents list all-projects bypasses repo default project", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -619,14 +618,14 @@ test("documents list all-projects bypasses repo default project", async () => {
   assert.deepEqual(seen, { name: "list_documents", args: { limit: 50 } });
 });
 
-test("all-projects is rejected for non project-scoped lists", async () => {
+void test("all-projects is rejected for non project-scoped lists", async () => {
   await assert.rejects(
     () => run(["projects", "list", "--all-projects"], runtime({})),
     /--all-projects is only supported for issues and documents/,
   );
 });
 
-test("init saves repo project and issues list uses it by default", async () => {
+void test("init saves repo project and issues list uses it by default", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
 
@@ -653,7 +652,7 @@ test("init saves repo project and issues list uses it by default", async () => {
   assert.deepEqual(seen, { name: "list_issues", args: { project: "Roadmap", limit: 50 } });
 });
 
-test("init validates the project and saves the authenticated workspace", async () => {
+void test("init validates the project and saves the authenticated workspace", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
 
@@ -681,7 +680,7 @@ test("init validates the project and saves the authenticated workspace", async (
   });
 });
 
-test("init preserves project ids after validation", async () => {
+void test("init preserves project ids after validation", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
 
@@ -709,7 +708,7 @@ test("init preserves project ids after validation", async () => {
   });
 });
 
-test("init validates project uuids with get_project when available", async () => {
+void test("init validates project uuids with get_project when available", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   const projectId = "5bf051dd-8c53-4fd9-a606-58dbeae18ec4";
@@ -740,7 +739,7 @@ test("init validates project uuids with get_project when available", async () =>
   });
 });
 
-test("init force repairs stale workspace metadata for the same project", async () => {
+void test("init force repairs stale workspace metadata for the same project", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -773,7 +772,7 @@ test("init force repairs stale workspace metadata for the same project", async (
   });
 });
 
-test("repo project default validates before project-scoped list commands", async () => {
+void test("repo project default validates before project-scoped list commands", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(join(repo, ".linear-project"), JSON.stringify({ project: "Linear AXI" }), "utf8");
@@ -799,7 +798,7 @@ test("repo project default validates before project-scoped list commands", async
   assert.equal(issueListCalled, false);
 });
 
-test("repo project validation preserves configured slug for downstream commands", async () => {
+void test("repo project validation preserves configured slug for downstream commands", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -828,7 +827,7 @@ test("repo project validation preserves configured slug for downstream commands"
   assert.deepEqual(seen, { name: "list_issues", args: { project: "roadmap-slug", limit: 50 } });
 });
 
-test("repo project validation accepts project uuids with get_project", async () => {
+void test("repo project validation accepts project uuids with get_project", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   const projectId = "5bf051dd-8c53-4fd9-a606-58dbeae18ec4";
@@ -864,7 +863,7 @@ test("repo project validation accepts project uuids with get_project", async () 
   assert.deepEqual(seen, { name: "list_issues", args: { project: projectId, limit: 50 } });
 });
 
-test("repo project validation falls back to list_projects after get_project misses", async () => {
+void test("repo project validation falls back to list_projects after get_project misses", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -872,7 +871,7 @@ test("repo project validation falls back to list_projects after get_project miss
     JSON.stringify({ project: "roadmap-slug" }),
     "utf8",
   );
-  const calls = [];
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await run(
     ["issues", "list"],
@@ -901,7 +900,7 @@ test("repo project validation falls back to list_projects after get_project miss
   ]);
 });
 
-test("invalid repo project help quotes saved project tokens", async () => {
+void test("invalid repo project help quotes saved project tokens", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -920,7 +919,8 @@ test("invalid repo project help quotes saved project tokens", async () => {
           callTool: async () => ({ structuredContent: { projects: [] } }),
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.match(error.help[0], /--query '\$\(touch \/tmp\/pwned\)' --fields id,name,status/);
       assert.doesNotMatch(error.help[0], /--query "\$\(touch \/tmp\/pwned\)"/);
       return true;
@@ -928,7 +928,7 @@ test("invalid repo project help quotes saved project tokens", async () => {
   );
 });
 
-test("repo project default applies to issue creates but not updates", async () => {
+void test("repo project default applies to issue creates but not updates", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -974,7 +974,7 @@ test("repo project default applies to issue creates but not updates", async () =
   assert.doesNotMatch(updateOutput, /help\[/);
 });
 
-test("issue create requires explicit or initialized project", async () => {
+void test("issue create requires explicit or initialized project", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   let called = false;
@@ -997,7 +997,7 @@ test("issue create requires explicit or initialized project", async () => {
   assert.equal(called, false);
 });
 
-test("repo project default applies to document creates but not updates", async () => {
+void test("repo project default applies to document creates but not updates", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -1041,7 +1041,7 @@ test("repo project default applies to document creates but not updates", async (
   assert.deepEqual(seen, { name: "update_document", args: { id: "doc1", title: "Updated" } });
 });
 
-test("document create without another parent requires explicit or initialized project", async () => {
+void test("document create without another parent requires explicit or initialized project", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   let called = false;
@@ -1064,7 +1064,7 @@ test("document create without another parent requires explicit or initialized pr
   assert.equal(called, false);
 });
 
-test("repo project default applies to milestone creates and updates use explicit projects", async () => {
+void test("repo project default applies to milestone creates and updates use explicit projects", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -1105,7 +1105,7 @@ test("repo project default applies to milestone creates and updates use explicit
   });
 });
 
-test("milestone list and create require explicit or initialized project", async () => {
+void test("milestone list and create require explicit or initialized project", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   let called = false;
@@ -1143,7 +1143,7 @@ test("milestone list and create require explicit or initialized project", async 
   assert.equal(called, false);
 });
 
-test("repo project discovery walks up from a subdirectory and explicit project wins", async () => {
+void test("repo project discovery walks up from a subdirectory and explicit project wins", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   const child = join(repo, "packages", "app");
   await mkdir(join(repo, ".git"));
@@ -1169,7 +1169,7 @@ test("repo project discovery walks up from a subdirectory and explicit project w
   assert.deepEqual(seen, { name: "list_issues", args: { project: "Other", limit: 50 } });
 });
 
-test("init requires a Git repository before writing .linear-project", async (t) => {
+void test("init requires a Git repository before writing .linear-project", async (t) => {
   const dir = await makeNoGitTempDir();
   if (!dir) {
     t.skip("no writable temp parent without a .git ancestor");
@@ -1182,7 +1182,7 @@ test("init requires a Git repository before writing .linear-project", async (t) 
   );
 });
 
-test("init is idempotent and protects existing project values", async () => {
+void test("init is idempotent and protects existing project values", async () => {
   const repo = await mkdtemp(join(tmpdir(), "linear-axi-repo-"));
   await mkdir(join(repo, ".git"));
   await writeFile(
@@ -1208,7 +1208,7 @@ test("init is idempotent and protects existing project values", async () => {
   });
 });
 
-test("comments create uses comment-oriented flags", async () => {
+void test("comments create uses comment-oriented flags", async () => {
   let seen;
   const output = await run(
     ["comments", "create", "--issue", "LIN-1", "--body", "Ready"],
@@ -1230,7 +1230,7 @@ test("comments create uses comment-oriented flags", async () => {
   assert.doesNotMatch(output, /linear-axi comments list/);
 });
 
-test("comments create returns compact preview output", async () => {
+void test("comments create returns compact preview output", async () => {
   const output = await run(
     ["comments", "create", "--issue", "LIN-1", "--body", "Ready"],
     runtime({
@@ -1264,30 +1264,39 @@ test("comments create returns compact preview output", async () => {
   assert.doesNotMatch(output, /Run `linear-axi comments list --issue LIN-1` to verify comments/);
 });
 
-test("comments create treats text-only mutation responses as errors", async () => {
+void test("comments create treats text-only mutation responses as errors", async () => {
+  let mutations = 0;
   await assert.rejects(
     () =>
       run(
         ["comments", "create", "--issue", "LIN-1", "--body", "Ready"],
         runtime({
           listTools: async () => [{ name: "get_issue" }],
-          callTool: async (name) => {
+          callTool: async (name: string) => {
             if (name === "get_issue")
               return { structuredContent: { identifier: "LIN-1", title: "Task" } };
-            return { structuredContent: { text: "Issue not found" } };
+            assert.equal(name, "save_comment");
+            mutations++;
+            return { structuredContent: { text: "synthetic-private-text-diagnostic" } };
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert.ok(error instanceof ResourceOperationFailure);
       assert.equal(error.kind, "operational");
       assert.equal(error.exitCode, 1);
-      assert.match(error.message, /Issue not found/);
+      assert.equal(error.message, "LINEAR_OPERATION_UNKNOWN");
+      assert.equal(error.effect, "unknown");
+      assert.equal(error.stage, "OPERATION");
+      assert.equal(error.reason, "UNKNOWN");
+      assert.doesNotMatch(JSON.stringify(error), /synthetic-private-text-diagnostic/);
       return true;
     },
   );
+  assert.equal(mutations, 1);
 });
 
-test("comments list accepts bare full flag", async () => {
+void test("comments list accepts bare full flag", async () => {
   let seen;
   const output = await run(
     ["comments", "list", "--issue", "LIN-1", "--full"],
@@ -1304,7 +1313,7 @@ test("comments list accepts bare full flag", async () => {
   assert.match(output, /c1,Ready,kept/);
 });
 
-test("comments list emits pagination hints", async () => {
+void test("comments list emits pagination hints", async () => {
   let seen;
   const output = await run(
     ["comments", "list", "--issue", "LIN-1", "--orderBy", "createdAt", "--limit", "10", "--full"],
@@ -1334,7 +1343,7 @@ test("comments list emits pagination hints", async () => {
   );
 });
 
-test("comments list pagination hints preserve false full flag", async () => {
+void test("comments list pagination hints preserve false full flag", async () => {
   const output = await run(
     ["comments", "list", "--issue", "LIN-1", "--limit", "10", "--full=false"],
     runtime({
@@ -1354,7 +1363,7 @@ test("comments list pagination hints preserve false full flag", async () => {
   assert.doesNotMatch(output, /--full false/);
 });
 
-test("comments list marks truncated bodies and shows full escape hatch", async () => {
+void test("comments list marks truncated bodies and shows full escape hatch", async () => {
   const output = await run(
     ["comments", "list", "--issue", "LIN-1"],
     runtime({
@@ -1375,7 +1384,7 @@ test("comments list marks truncated bodies and shows full escape hatch", async (
   );
 });
 
-test("comments reject unsupported parent flags before MCP calls", async () => {
+void test("comments reject unsupported parent flags before MCP calls", async () => {
   let called = false;
   const client = runtime({
     callTool: async () => {
@@ -1396,7 +1405,7 @@ test("comments reject unsupported parent flags before MCP calls", async () => {
   assert.equal(called, false);
 });
 
-test("comments create requires an issue", async () => {
+void test("comments create requires an issue", async () => {
   let called = false;
 
   await assert.rejects(
@@ -1416,7 +1425,7 @@ test("comments create requires an issue", async () => {
   assert.equal(called, false);
 });
 
-test("comments create requires a body before checking the issue", async () => {
+void test("comments create requires a body before checking the issue", async () => {
   let called = false;
 
   await assert.rejects(
@@ -1436,7 +1445,7 @@ test("comments create requires a body before checking the issue", async () => {
   assert.equal(called, false);
 });
 
-test("numeric flags reject invalid finite numbers before MCP calls", async () => {
+void test("numeric flags reject invalid finite numbers before MCP calls", async () => {
   let called = false;
 
   await assert.rejects(
@@ -1450,7 +1459,8 @@ test("numeric flags reject invalid finite numbers before MCP calls", async () =>
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "usage");
       assert.equal(error.exitCode, 2);
       assert.match(error.message, /--limit must be a finite number/);
@@ -1475,16 +1485,16 @@ test("numeric flags reject invalid finite numbers before MCP calls", async () =>
   assert.equal(called, false);
 });
 
-test("auth login manual prints authorization url without finishing", async () => {
+void test("auth login manual prints authorization url without finishing", async () => {
   let finished = false;
   const output = await run(
     ["auth", "login", "--manual"],
     runtime({
       listTools: async () => {
-        const error = new Error("auth required");
-        error.authorizationUrl =
-          "https://linear.example/authorize?code_challenge=test&state=expected-state";
-        throw error;
+        throw Object.assign(new Error("auth required"), {
+          authorizationUrl:
+            "https://linear.example/authorize?code_challenge=test&state=expected-state",
+        });
       },
       finishAuth: async () => {
         finished = true;
@@ -1500,18 +1510,23 @@ test("auth login manual prints authorization url without finishing", async () =>
   assert.equal(finished, false);
 });
 
-test("auth login validates localhost callback state before finishing", async () => {
-  const writes = [];
-  const finishedCodes = [];
+void test("auth login validates localhost callback state before finishing", async () => {
+  const writes: unknown[] = [];
+  const finishedCodes: string[] = [];
   const login = run(
     ["auth", "login", "--timeout", "5000"],
     runtime({
-      stdout: { write: (text) => writes.push(text) },
+      stdout: {
+        write: (text: unknown) => {
+          writes.push(text);
+          return true;
+        },
+      },
       listTools: async () => {
-        const error = new Error("auth required");
-        error.authorizationUrl =
-          "https://linear.example/authorize?code_challenge=test&state=expected-state";
-        throw error;
+        throw Object.assign(new Error("auth required"), {
+          authorizationUrl:
+            "https://linear.example/authorize?code_challenge=test&state=expected-state",
+        });
       },
       finishAuth: async (code) => {
         finishedCodes.push(code);
@@ -1536,7 +1551,7 @@ test("auth login validates localhost callback state before finishing", async () 
   assert.match(output, /auth: Linear MCP OAuth authorized/);
 });
 
-test("auth logout clears local OAuth credentials", async () => {
+void test("auth logout clears local OAuth credentials", async () => {
   let called = false;
   const output = await run(
     ["auth", "logout"],
@@ -1552,7 +1567,7 @@ test("auth logout clears local OAuth credentials", async () => {
   assert.match(output, /auth: Linear MCP OAuth credentials cleared/);
 });
 
-test("auth logout is an idempotent no-op when credentials are absent", async () => {
+void test("auth logout is an idempotent no-op when credentials are absent", async () => {
   const output = await run(
     ["auth", "logout"],
     runtime({
@@ -1564,19 +1579,19 @@ test("auth logout is an idempotent no-op when credentials are absent", async () 
   assert.match(output, /note: LINEAR_AXI_MCP_TOKEN or LINEAR_MCP_TOKEN remains configured/);
 });
 
-test("projects view reads full card resources by native slug without a list fallback", async () => {
-  const calls = [];
+void test("projects view reads full card resources by native slug without a list fallback", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
   const output = await run(
-    ["projects", "view", "6f51449a9179", "--full"],
+    ["projects", "view", "ab12cd34ef56", "--full"],
     runtime({
       listTools: async () => [{ name: "get_project" }],
       callTool: async (name, args) => {
         calls.push({ name, args });
         return {
           structuredContent: {
-            id: "P-LPT-1",
+            id: "P-ENG-1",
             name: "IDE",
-            url: "https://linear.app/example/project/ide-6f51449a9179",
+            url: "https://linear.app/example/project/ide-ab12cd34ef56",
             description: `${"x".repeat(1500)} Full description tail`,
             documents: [{ id: "doc-id", title: "Spec" }],
           },
@@ -1585,17 +1600,17 @@ test("projects view reads full card resources by native slug without a list fall
     }),
   );
   assert.deepEqual(calls, [
-    { name: "get_project", args: { query: "6f51449a9179", includeResources: true } },
+    { name: "get_project", args: { query: "ab12cd34ef56", includeResources: true } },
   ]);
   assert.match(output, /project:/);
   assert.match(output, /Full description tail/);
   assert.match(output, /Spec/);
 });
 
-test("teams view reads one matching team using the query schema", async () => {
-  const calls = [];
+void test("teams view reads one matching team using the query schema", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
   const output = await run(
-    ["teams", "view", "LPT", "--full"],
+    ["teams", "view", "ENG", "--full"],
     runtime({
       listTools: async () => [{ name: "get_team" }],
       callTool: async (name, args) => {
@@ -1603,7 +1618,7 @@ test("teams view reads one matching team using the query schema", async () => {
         return {
           structuredContent: {
             id: "team-id",
-            key: "LPT",
+            key: "ENG",
             name: "Tools",
             description: "Team description",
           },
@@ -1611,12 +1626,12 @@ test("teams view reads one matching team using the query schema", async () => {
       },
     }),
   );
-  assert.deepEqual(calls, [{ name: "get_team", args: { query: "LPT" } }]);
+  assert.deepEqual(calls, [{ name: "get_team", args: { query: "ENG" } }]);
   assert.match(output, /team:/);
   assert.match(output, /Team description/);
 });
 
-test("full project view refuses unavailable detail instead of returning a truncated list", async () => {
+void test("full project view refuses unavailable detail instead of returning a truncated list", async () => {
   let called = false;
   await assert.rejects(
     () =>
@@ -1630,14 +1645,14 @@ test("full project view refuses unavailable detail instead of returning a trunca
           },
         }),
       ),
-    (error) =>
+    (error: unknown) =>
       error instanceof Error && "toolUnavailable" in error && error.toolUnavailable === true,
   );
   assert.equal(called, false);
 });
 
-test("issues view full returns only matching issue detail", async () => {
-  const calls = [];
+void test("issues view full returns only matching issue detail", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
   const output = await run(
     ["issues", "view", "LIN-1", "--full"],
     runtime({
@@ -1662,7 +1677,7 @@ test("issues view full returns only matching issue detail", async () => {
   assert.doesNotMatch(output, /Wrong/);
 });
 
-test("issues view compact output previews long descriptions", async () => {
+void test("issues view compact output previews long descriptions", async () => {
   const description = `${"a".repeat(1001)} tail`;
   const output = await run(
     ["issues", "view", "LIN-1"],
@@ -1688,7 +1703,7 @@ test("issues view compact output previews long descriptions", async () => {
   );
 });
 
-test("issues view compact output includes short descriptions without noisy help", async () => {
+void test("issues view compact output includes short descriptions without noisy help", async () => {
   const output = await run(
     ["issues", "view", "LIN-1"],
     runtime({
@@ -1707,7 +1722,7 @@ test("issues view compact output includes short descriptions without noisy help"
   assert.doesNotMatch(output, /--full/);
 });
 
-test("issues view missing issue returns not found", async () => {
+void test("issues view missing issue returns not found", async () => {
   await assert.rejects(
     () =>
       run(
@@ -1717,7 +1732,8 @@ test("issues view missing issue returns not found", async () => {
           callTool: async () => ({ structuredContent: {} }),
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "not_found");
       assert.equal(error.code, "NOT_FOUND");
       assert.equal(error.exitCode, 1);
@@ -1727,7 +1743,7 @@ test("issues view missing issue returns not found", async () => {
   );
 });
 
-test("issues view treats blank issue-shaped responses as not found", async () => {
+void test("issues view treats blank issue-shaped responses as not found", async () => {
   await assert.rejects(
     () =>
       run(
@@ -1739,7 +1755,8 @@ test("issues view treats blank issue-shaped responses as not found", async () =>
           }),
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "not_found");
       assert.equal(error.code, "NOT_FOUND");
       assert.match(error.message, /issue not found: LIN-404/);
@@ -1748,8 +1765,8 @@ test("issues view treats blank issue-shaped responses as not found", async () =>
   );
 });
 
-test("issues view falls back to exact list match when get_issue is unavailable", async () => {
-  const calls = [];
+void test("issues view falls back to exact list match when get_issue is unavailable", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
   const output = await run(
     ["issues", "view", "LIN-1", "--full"],
     runtime({
@@ -1773,7 +1790,7 @@ test("issues view falls back to exact list match when get_issue is unavailable",
   assert.doesNotMatch(output, /Wrong/);
 });
 
-test("issues view all is rejected instead of returning an empty detail", async () => {
+void test("issues view all is rejected instead of returning an empty detail", async () => {
   let called = false;
 
   await assert.rejects(
@@ -1793,7 +1810,7 @@ test("issues view all is rejected instead of returning an empty detail", async (
   assert.equal(called, false);
 });
 
-test("documents create and update use create or update document tools", async () => {
+void test("documents create and update use create or update document tools", async () => {
   let seen;
   await run(
     ["documents", "create", "--title", "Spec", "--project", "Roadmap"],
@@ -1828,7 +1845,7 @@ test("documents create and update use create or update document tools", async ()
   assert.doesNotMatch(updateOutput, /help\[/);
 });
 
-test("explicit create commands reject id before MCP calls", async () => {
+void test("explicit create commands reject id before MCP calls", async () => {
   for (const [args, message] of [
     [
       ["issues", "create", "--id", "LIN-1", "--title", "Task", "--team", "ENG"],
@@ -1846,7 +1863,7 @@ test("explicit create commands reject id before MCP calls", async () => {
       ["milestones", "create", "--project", "Roadmap", "--id", "m1", "--name", "Beta"],
       /creating a milestone does not accept --id/,
     ],
-  ]) {
+  ] satisfies Array<[string[], RegExp]>) {
     let called = false;
 
     await assert.rejects(
@@ -1860,7 +1877,8 @@ test("explicit create commands reject id before MCP calls", async () => {
             },
           }),
         ),
-      (error) => {
+      (error: unknown) => {
+        assert(error instanceof AxiError);
         assert.equal(error.kind, "usage");
         assert.equal(error.exitCode, 2);
         assert.match(error.message, message);
@@ -1872,7 +1890,7 @@ test("explicit create commands reject id before MCP calls", async () => {
   }
 });
 
-test("documents view uses get_document and rewrites MCP-native truncation hints", async () => {
+void test("documents view uses get_document and rewrites MCP-native truncation hints", async () => {
   const output = await run(
     ["documents", "view", "doc1"],
     runtime({
@@ -1897,7 +1915,7 @@ test("documents view uses get_document and rewrites MCP-native truncation hints"
   assert.doesNotMatch(output, /get_document/);
 });
 
-test("document mutations report JSON MCP errors instead of blank success", async () => {
+void test("document mutations report bounded validation errors without disclosing backend text", async () => {
   for (const structured of [false, true]) {
     const error = {
       error: "invalid_request",
@@ -1913,7 +1931,7 @@ test("document mutations report JSON MCP errors instead of blank success", async
             "--title",
             "Original Request",
             "--issue",
-            "LPT-414",
+            "ENG-414",
             "--content",
             "Body",
           ],
@@ -1927,12 +1945,17 @@ test("document mutations report JSON MCP errors instead of blank success", async
             }),
           }),
         ),
-      /content must be shorter than or equal to 250000 characters/,
+      (failure: unknown) => {
+        assert(failure instanceof Error);
+        assert.equal(failure.message, "LINEAR_OPERATION_VALIDATION_FAILED");
+        assert.equal(JSON.stringify(failure).includes(error.message), false);
+        return true;
+      },
     );
   }
 });
 
-test("documents list sends the document-specific parent filters", async () => {
+void test("documents list sends the document-specific parent filters", async () => {
   let seen;
   await run(
     ["documents", "list", "--project", "Roadmap", "--team", "ENG"],
@@ -1949,7 +1972,7 @@ test("documents list sends the document-specific parent filters", async () => {
     args: { limit: 50, projectId: "Roadmap", teamId: "ENG" },
   });
 });
-test("documents create returns compact mutation output", async () => {
+void test("documents create returns compact mutation output", async () => {
   const output = await run(
     ["documents", "create", "--title", "Spec", "--team", "ENG", "--content", "Body"],
     runtime({
@@ -1974,7 +1997,7 @@ test("documents create returns compact mutation output", async () => {
   assert.doesNotMatch(output, /linear-axi documents view doc1/);
 });
 
-test("projects create wraps create_project and returns compact output", async () => {
+void test("projects create wraps create_project and returns compact output", async () => {
   let seen;
   const output = await run(
     ["projects", "create", "--name", "Roadmap", "--team", "ENG", "--summary", "Plan"],
@@ -2006,7 +2029,7 @@ test("projects create wraps create_project and returns compact output", async ()
   assert.doesNotMatch(output, /help\[/);
 });
 
-test("projects create maps team when falling back to save_project create shape", async () => {
+void test("projects create maps team when falling back to save_project create shape", async () => {
   let seen;
   const output = await run(
     ["projects", "create", "--name", "Roadmap", "--team", "ENG", "--summary", "Plan"],
@@ -2036,8 +2059,8 @@ test("projects create maps team when falling back to save_project create shape",
   assert.doesNotMatch(output, /help\[/);
 });
 
-test("projects create maps team when retrying unknown create_project with save_project", async () => {
-  const seen = [];
+void test("projects create maps team when retrying unknown create_project with save_project", async () => {
+  const seen: Array<{ name: string; args: InputRecord }> = [];
   await run(
     ["projects", "create", "--name", "Roadmap", "--teamId", "team-1", "--summary", "Plan"],
     runtime({
@@ -2056,7 +2079,7 @@ test("projects create maps team when retrying unknown create_project with save_p
   ]);
 });
 
-test("projects update maps team when update falls back to save_project", async () => {
+void test("projects update maps team when update falls back to save_project", async () => {
   let seen;
   const updateOutput = await run(
     ["projects", "update", "--id", "p1", "--team", "ENG", "--summary", "Plan"],
@@ -2078,8 +2101,8 @@ test("projects update maps team when update falls back to save_project", async (
   assert.doesNotMatch(updateOutput, /help\[/);
 });
 
-test("projects update validates with get_project before mutation", async () => {
-  const calls = [];
+void test("projects update validates with get_project before mutation", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await run(
     ["projects", "update", "--id", "5bf051dd-8c53-4fd9-a606-58dbeae18ec4", "--summary", "Plan"],
@@ -2105,8 +2128,8 @@ test("projects update validates with get_project before mutation", async () => {
   ]);
 });
 
-test("projects update falls back to list_projects after get_project mismatch", async () => {
-  const calls = [];
+void test("projects update falls back to list_projects after get_project mismatch", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await run(
     ["projects", "update", "--id", "roadmap-slug", "--summary", "Plan"],
@@ -2134,8 +2157,8 @@ test("projects update falls back to list_projects after get_project mismatch", a
   ]);
 });
 
-test("projects update falls back to list_projects after blank project detail", async () => {
-  const calls = [];
+void test("projects update falls back to list_projects after blank project detail", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
   let toolDiscoveryCalls = 0;
 
   await run(
@@ -2164,7 +2187,7 @@ test("projects update falls back to list_projects after blank project detail", a
   assert.equal(toolDiscoveryCalls, 2);
 });
 
-test("milestones create treats text-only mutation responses as errors", async () => {
+void test("milestones create treats text-only mutation responses as errors", async () => {
   await assert.rejects(
     () =>
       run(
@@ -2173,7 +2196,8 @@ test("milestones create treats text-only mutation responses as errors", async ()
           callTool: async () => ({ structuredContent: { text: "Milestone name is required" } }),
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "operational");
       assert.equal(error.exitCode, 1);
       assert.match(error.message, /Milestone name is required/);
@@ -2182,8 +2206,8 @@ test("milestones create treats text-only mutation responses as errors", async ()
   );
 });
 
-test("milestones update rejects an empty milestone array before mutation", async () => {
-  const calls = [];
+void test("milestones update rejects an empty milestone array before mutation", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await assert.rejects(
     () =>
@@ -2206,7 +2230,8 @@ test("milestones update rejects an empty milestone array before mutation", async
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "not_found");
       assert.equal(error.code, "NOT_FOUND");
       assert.match(error.message, /milestone not found: m1/);
@@ -2217,7 +2242,7 @@ test("milestones update rejects an empty milestone array before mutation", async
   assert.deepEqual(calls, [{ name: "get_milestone", args: { project: "Roadmap", query: "m1" } }]);
 });
 
-test("mutation text responses become structured errors", async () => {
+void test("mutation text responses become structured errors", async () => {
   await assert.rejects(
     () =>
       run(
@@ -2233,7 +2258,7 @@ test("mutation text responses become structured errors", async () => {
   );
 });
 
-test("issues create rejects an existing issue before mutation", async () => {
+void test("issues create rejects an existing issue before mutation", async () => {
   let mutated = false;
 
   await assert.rejects(
@@ -2254,7 +2279,8 @@ test("issues create rejects an existing issue before mutation", async () => {
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "operational");
       assert.match(error.message, /issue already exists: LIN-1 Task/);
       assert.deepEqual(error.help, [
@@ -2269,8 +2295,8 @@ test("issues create rejects an existing issue before mutation", async () => {
   assert.equal(mutated, false);
 });
 
-test("issues update rejects a missing issue before mutation", async () => {
-  const calls = [];
+void test("issues update rejects a missing issue before mutation", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await assert.rejects(
     () =>
@@ -2284,7 +2310,8 @@ test("issues update rejects a missing issue before mutation", async () => {
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "not_found");
       assert.equal(error.code, "NOT_FOUND");
       assert.match(error.message, /issue not found: LIN-404/);
@@ -2295,7 +2322,7 @@ test("issues update rejects a missing issue before mutation", async () => {
   assert.deepEqual(calls, [{ name: "get_issue", args: { id: "LIN-404" } }]);
 });
 
-test("projects create rejects an existing project before mutation", async () => {
+void test("projects create rejects an existing project before mutation", async () => {
   let mutated = false;
 
   await assert.rejects(
@@ -2322,8 +2349,8 @@ test("projects create rejects an existing project before mutation", async () => 
   assert.equal(mutated, false);
 });
 
-test("projects update rejects a missing project before mutation", async () => {
-  const calls = [];
+void test("projects update rejects a missing project before mutation", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await assert.rejects(
     () =>
@@ -2336,7 +2363,8 @@ test("projects update rejects a missing project before mutation", async () => {
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "not_found");
       assert.equal(error.code, "NOT_FOUND");
       assert.match(error.message, /project not found: missing/);
@@ -2347,8 +2375,8 @@ test("projects update rejects a missing project before mutation", async () => {
   assert.deepEqual(calls, [{ name: "list_projects", args: { query: "missing", limit: 10 } }]);
 });
 
-test("projects update rejects a missing project from get_project before mutation", async () => {
-  const calls = [];
+void test("projects update rejects a missing project from get_project before mutation", async () => {
+  const calls: Array<{ name: string; args: InputRecord }> = [];
 
   await assert.rejects(
     () =>
@@ -2362,7 +2390,8 @@ test("projects update rejects a missing project from get_project before mutation
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "not_found");
       assert.equal(error.code, "NOT_FOUND");
       assert.match(error.message, /project not found: missing/);
@@ -2373,7 +2402,7 @@ test("projects update rejects a missing project from get_project before mutation
   assert.deepEqual(calls, [{ name: "get_project", args: { query: "missing" } }]);
 });
 
-test("resource group help is available before choosing a subcommand", async () => {
+void test("resource group help is available before choosing a subcommand", async () => {
   const output = await run(["projects", "--help"], runtime({}));
 
   assert.match(output, /usage: linear-axi projects <subcommand> \[flags\]/);
@@ -2389,7 +2418,7 @@ test("resource group help is available before choosing a subcommand", async () =
   assert.match(output, /flags\{update\}:\n  --id <id> \(required\)/);
 });
 
-test("issue group help summarizes list view create and update flags", async () => {
+void test("issue group help summarizes list view create and update flags", async () => {
   const output = await run(["issues", "--help"], runtime({}));
 
   assert.match(output, /flags\{list\}:/);
@@ -2402,7 +2431,7 @@ test("issue group help summarizes list view create and update flags", async () =
   assert.match(output, /flags\{update\}:\n  --id <id> \(required\)/);
 });
 
-test("statuses list uses issue status tool", async () => {
+void test("statuses list uses issue status tool", async () => {
   let seen;
   await run(
     ["statuses", "list", "--team", "ENG", "--full"],
@@ -2418,7 +2447,7 @@ test("statuses list uses issue status tool", async () => {
   assert.deepEqual(seen, { name: "list_issue_statuses", args: { team: "ENG" } });
 });
 
-test("statuses list does not fall back to status update tool", async () => {
+void test("statuses list does not fall back to status update tool", async () => {
   let called = false;
 
   await assert.rejects(
@@ -2439,7 +2468,7 @@ test("statuses list does not fall back to status update tool", async () => {
   assert.equal(called, false);
 });
 
-test("statuses list surfaces missing issue status tool without fallback", async () => {
+void test("statuses list surfaces missing issue status tool without fallback", async () => {
   let calls = 0;
 
   await assert.rejects(
@@ -2460,7 +2489,7 @@ test("statuses list surfaces missing issue status tool without fallback", async 
   assert.equal(calls, 1);
 });
 
-test("statuses list compacts status arrays from envelope", async () => {
+void test("statuses list compacts status arrays from envelope", async () => {
   const output = await run(
     ["statuses", "list", "--team", "ENG"],
     runtime({
@@ -2475,7 +2504,7 @@ test("statuses list compacts status arrays from envelope", async () => {
   assert.match(output, /s1,Done,completed/);
 });
 
-test("statuses list emits pagination hints", async () => {
+void test("statuses list emits pagination hints", async () => {
   const output = await run(
     ["statuses", "list", "--team", "ENG", "--limit", "1", "--orderBy", "createdAt"],
     runtime({
@@ -2498,7 +2527,7 @@ test("statuses list emits pagination hints", async () => {
   );
 });
 
-test("statuses list does not fall back to status updates", async () => {
+void test("statuses list does not fall back to status updates", async () => {
   await assert.rejects(
     () =>
       run(
@@ -2511,7 +2540,7 @@ test("statuses list does not fall back to status updates", async () => {
   );
 });
 
-test("unsupported top-level resources use generic unknown-command handling without MCP calls", async () => {
+void test("unsupported top-level resources use generic unknown-command handling without MCP calls", async () => {
   let called = false;
 
   await assert.rejects(
@@ -2525,9 +2554,11 @@ test("unsupported top-level resources use generic unknown-command handling witho
           },
         }),
       ),
-    (error) => {
+    (error: unknown) => {
+      assert(error instanceof AxiError);
       assert.equal(error.kind, "usage");
       assert.match(error.message, /unknown command: releases/);
+      assert(error instanceof AxiError);
       assert.deepEqual(error.help, [
         "Run `linear-axi`",
         'Run `linear-axi init --project "<project>"`',
@@ -2542,8 +2573,8 @@ test("unsupported top-level resources use generic unknown-command handling witho
   assert.equal(called, false);
 });
 
-test("main uses SDK unknown-command handling without MCP calls", async () => {
-  const writes = [];
+void test("main uses SDK unknown-command handling without MCP calls", async () => {
+  const writes: unknown[] = [];
   const originalExitCode = process.exitCode;
   let called = false;
   process.exitCode = undefined;
@@ -2551,9 +2582,15 @@ test("main uses SDK unknown-command handling without MCP calls", async () => {
     await main(["releases", "list"], {
       cwd: process.cwd(),
       env: {},
-      stdout: { write: (text) => writes.push(text) },
+      stdout: {
+        write: (text: unknown) => {
+          writes.push(text);
+          return true;
+        },
+      },
       client: {
         close: async () => {},
+        listTools: async () => [],
         callTool: async () => {
           called = true;
           return {};
@@ -2572,7 +2609,7 @@ test("main uses SDK unknown-command handling without MCP calls", async () => {
   assert.doesNotMatch(output, /type:/);
 });
 
-test("unsupported subcommands use generic unknown-subcommand handling without MCP calls", async () => {
+void test("unsupported subcommands use generic unknown-subcommand handling without MCP calls", async () => {
   let called = false;
   const client = runtime({
     callTool: async () => {
@@ -2613,11 +2650,11 @@ test("unsupported subcommands use generic unknown-subcommand handling without MC
   assert.equal(called, false);
 });
 
-test("mcp-shaped tools command is not public cli", async () => {
+void test("mcp-shaped tools command is not public cli", async () => {
   await assert.rejects(() => run(["tools", "list"], runtime({})), /unknown command: tools/);
 });
 
-async function waitFor(predicate) {
+async function waitFor(predicate: () => boolean) {
   const started = Date.now();
   while (Date.now() - started < 3000) {
     if (predicate()) return;
@@ -2626,16 +2663,26 @@ async function waitFor(predicate) {
   throw new Error("timed out waiting for condition");
 }
 
-async function runMain(args, overrides = {}) {
-  const writes = [];
+async function runMain(
+  args: string[],
+  overrides: Omit<Partial<MainContext>, "client"> & { client?: Partial<McpClientLike> } = {},
+) {
+  const writes: unknown[] = [];
   const originalExitCode = process.exitCode;
   process.exitCode = undefined;
   try {
+    const { client, ...context } = overrides;
     await main(args, {
       cwd: process.cwd(),
       env: {},
-      stdout: { write: (text) => writes.push(text) },
-      ...overrides,
+      stdout: {
+        write: (text: unknown) => {
+          writes.push(text);
+          return true;
+        },
+      },
+      ...context,
+      ...(client ? { client: fixtureClient(client) } : {}),
     });
     return writes.join("");
   } finally {
@@ -2643,14 +2690,29 @@ async function runMain(args, overrides = {}) {
   }
 }
 
-function runtime(client) {
+function fixtureClient(overrides: Partial<McpClientLike>): McpClientLike {
   return {
-    cwd: client.cwd ?? process.cwd(),
+    close: async () => {},
+    listTools: async () => [],
+    callTool: async (name) => {
+      throw new Error(`Unexpected fixture callTool: ${name}`);
+    },
+    ...overrides,
+  };
+}
+
+function runtime({
+  cwd = process.cwd(),
+  stdout = process.stdout,
+  ...client
+}: Partial<McpClientLike> & Partial<Pick<Runtime, "cwd" | "stdout">>): Runtime {
+  return {
+    cwd,
     env: { PI_CODING_AGENT_DIR: join(tmpdir(), "linear-axi-test-no-config") },
     binPath: "/tmp/linear-axi",
     mcpUrl: "https://mcp.linear.app/mcp",
-    stdout: client.stdout,
-    client: { close: async () => {}, ...client },
+    stdout,
+    client: fixtureClient(client),
   };
 }
 
@@ -2666,9 +2728,9 @@ async function makeNoGitTempDir() {
   return null;
 }
 
-async function hasGitAncestor(path) {
+async function hasGitAncestor(path: string) {
   let current = resolve(path);
-  while (true) {
+  for (;;) {
     try {
       await stat(join(current, ".git"));
       return true;

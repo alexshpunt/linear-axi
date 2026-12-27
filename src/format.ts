@@ -1,17 +1,20 @@
-export function renderToon(value) {
+import { isUnknownArray, type InputRecord } from "./types.ts";
+import { valueText } from "./lib/value-text.ts";
+
+export function renderToon(value: unknown): string {
   const lines = renderValue(value, 0);
   return `${lines.join("\n")}\n`;
 }
 
-function renderValue(value, depth, key = undefined) {
+function renderValue(value: unknown, depth: number, key?: string): string[] {
   const indent = " ".repeat(depth * 2);
 
-  if (Array.isArray(value)) {
+  if (isUnknownArray(value)) {
     return renderArray(key, value, depth);
   }
 
   if (isPlainObject(value)) {
-    const lines = [];
+    const lines: string[] = [];
     if (key !== undefined) {
       lines.push(`${indent}${formatKey(key)}:`);
     }
@@ -31,7 +34,7 @@ function renderValue(value, depth, key = undefined) {
   return [`${indent}${formatKey(key)}: ${formatScalar(value)}`];
 }
 
-function renderArray(key, array, depth) {
+function renderArray(key: string | undefined, array: unknown[], depth: number): string[] {
   const indent = " ".repeat(depth * 2);
   const name = key === undefined ? "items" : formatKey(key);
 
@@ -39,16 +42,17 @@ function renderArray(key, array, depth) {
     return [`${indent}${name}: []`];
   }
 
-  const fields = tableFields(array);
-  if (fields) {
+  const rows = array.every(isPlainObject) ? array : undefined;
+  const fields = rows && tableFields(rows);
+  if (rows && fields) {
     const lines = [`${indent}${name}[${array.length}]{${fields.map(formatKey).join(",")}}:`];
-    for (const item of array) {
+    for (const item of rows) {
       lines.push(`${indent}  ${fields.map((field) => formatScalar(item[field])).join(",")}`);
     }
     return lines;
   }
 
-  const primitive = array.every((item) => !Array.isArray(item) && !isPlainObject(item));
+  const primitive = array.every((item) => !isUnknownArray(item) && !isPlainObject(item));
   if (primitive) {
     if (key === "help") {
       const lines = [`${indent}${name}[${array.length}]:`];
@@ -69,7 +73,7 @@ function renderArray(key, array, depth) {
         continue;
       }
       const [firstKey, firstValue] = entries[0];
-      if (isPlainObject(firstValue) || Array.isArray(firstValue)) {
+      if (isPlainObject(firstValue) || isUnknownArray(firstValue)) {
         lines.push(`${indent}  -`);
         lines.push(...renderValue(item, depth + 2));
       } else {
@@ -85,42 +89,41 @@ function renderArray(key, array, depth) {
   return lines;
 }
 
-function tableFields(array) {
-  if (!array.every((item) => isPlainObject(item))) return null;
+function tableFields(array: InputRecord[]): string[] | null {
   const fields = Object.keys(array[0]);
   if (fields.length === 0) return null;
   for (const item of array) {
     const keys = Object.keys(item);
     if (keys.length !== fields.length) return null;
     if (!fields.every((field, index) => keys[index] === field)) return null;
-    if (!fields.every((field) => !Array.isArray(item[field]) && !isPlainObject(item[field])))
+    if (!fields.every((field) => !isUnknownArray(item[field]) && !isPlainObject(item[field])))
       return null;
   }
   return fields;
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is InputRecord {
   return (
     value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
   );
 }
 
-function formatKey(key) {
+function formatKey(key: string) {
   if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(key)) return key;
-  return quote(String(key));
+  return quote(key);
 }
 
-function formatScalar(value) {
+function formatScalar(value: unknown) {
   if (value === null || value === undefined) return "null";
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") {
     if (!Number.isFinite(value) || Object.is(value, -0)) return "null";
     return String(value);
   }
-  return formatString(String(value));
+  return formatString(valueText(value));
 }
 
-function formatString(value) {
+function formatString(value: string) {
   if (value === "") return '""';
   if (/^(true|false|null)$/i.test(value)) return quote(value);
   if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(value)) return quote(value);
@@ -128,11 +131,11 @@ function formatString(value) {
   return value;
 }
 
-function formatHelpItem(value) {
-  return String(value).replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+function formatHelpItem(value: unknown) {
+  return valueText(value).replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
 }
 
-function quote(value) {
+function quote(value: string) {
   const escaped: string = value
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')

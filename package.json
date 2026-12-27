@@ -1,42 +1,46 @@
 {
-  "name": "@nikolauska/linear-axi",
-  "version": "0.3.1",
-  "description": "AXI wrapper for the Linear MCP server",
+  "name": "@alexshpunt/linear-axi",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Linear from the command line, for coding agents",
   "keywords": [
     "agent",
     "agent-skills",
     "axi",
     "cli",
     "linear",
-    "mcp",
-    "pi-package"
+    "mcp"
   ],
-  "homepage": "https://github.com/nikolauska/linear-axi#readme",
+  "homepage": "https://github.com/alexshpunt/linear-axi#readme",
   "bugs": {
-    "url": "https://github.com/nikolauska/linear-axi/issues"
+    "url": "https://github.com/alexshpunt/linear-axi/issues"
   },
   "license": "MIT",
   "author": "nikolauska",
+  "contributors": [
+    "Alex Shpunt"
+  ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nikolauska/linear-axi.git"
+    "url": "git+https://github.com/alexshpunt/linear-axi.git"
   },
   "bin": {
     "linear-axi": "dist/bin.js"
   },
   "files": [
-    "docs/demo.webm",
     "skills",
     "dist",
     "LICENSE",
     "README.md"
   ],
   "type": "module",
-  "publishConfig": {
-    "access": "public"
+  "imports": {
+    "#axi/*": "./src/*",
+    "#axi-test/*": "./test/*",
+    "#axi-package": "./package.json"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node build.mjs",
     "build:skill": "node scripts/build-skill.ts",
     "demo": "npm run build && PATH=\"$PWD/bin:$PATH\" vhs docs/demo.tape",
     "format": "oxfmt .",
@@ -45,39 +49,25 @@
     "lint:fix": "oxlint --fix",
     "typecheck": "tsc --noEmit",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run build:skill -- --check && npm test",
-    "prepublishOnly": "npm run check",
-    "prepack": "npm run build",
+    "prepare": "npm run build",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "axi-sdk-js": "^0.1.8"
+    "axi-sdk-js": "^0.1.14",
+    "graphql": "17.0.2"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "^0.80.10",
-    "@earendil-works/pi-coding-agent": "^0.80.10",
-    "@types/node": "^26.1.1",
+    "@toon-format/toon-v4": "npm:@toon-format/toon@4.4.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "0.25.12",
     "oxfmt": "^0.59.0",
     "oxlint": "^1.74.0",
-    "typebox": "^1.3.6",
-    "typescript": "^7.0.2"
-  },
-  "peerDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*",
-    "typebox": "*"
+    "typescript": "^6.0.3"
   },
   "engines": {
     "node": ">=24"
-  },
-  "pi": {
-    "extensions": [
-      "./dist/extension.js"
-    ],
-    "skills": [
-      "./skills"
-    ]
   }
 }

@@ -10,9 +10,9 @@
 - MUST: Use `npm install` or `npm uninstall` to change dependencies; commit both package files.
 - NEVER: Use yarn, pnpm, or bun in this repository.
 - NEVER: Edit `skills/linear-axi/SKILL.md` directly; run `npm run build:skill` after changing `src/skill.ts`.
-- NEVER: Run `npm publish` locally; tagged GitHub Actions releases publish the package.
+- NEVER: Run `npm publish`; the package is private. A tag makes a GitHub release with the packed command.
 - NEVER: Run `npm run demo` without approval; it creates Linear projects, issues, and comments.
-- NEVER: Inspect or log bearer-token values or OAuth credential files.
+- NEVER: Inspect or log tokens, API keys or the files of saved accounts.
 - NEVER: Force push (`git push --force`, `git push -f`) to shared branches.
 - ON FAIL: Read the first complete error before retrying; verify Node.js 24+ and the command recovery below.
 - ON FAIL (check): Run the reported syntax check, skill build, or test target directly, fix it, then rerun `npm run check`.
@@ -20,7 +20,7 @@
 
 ## Domain & Context
 
-- Goal: Provide an agent-friendly CLI over Linear MCP operations with compact, actionable output.
+- Goal: Give agents of any harness compact, safe access to Linear from the shell.
 - Type: CLI/Tool
 - Stack: TypeScript ESM using `axi-sdk-js` and `@modelcontextprotocol/sdk`.
 - License: MIT
@@ -32,15 +32,16 @@
 ## Data & State
 
 - Repo binding: `.linear-project`, written by `linear-axi init`.
+- Accounts: `src/named-connections.ts` saves them in the user configuration directory; never inspect its contents. Only the user changes them: keep `requirePerson` before each change, and do not document a variable or flag for agents that selects an account.
+- Text edits: a description or a document is saved only as an edit of the text that the caller read (`src/commands/text-edit.ts`).
 - MCP endpoint: `[mcp_servers.linear].url` in the Codex config, overridden by `LINEAR_AXI_MCP_URL`.
-- OAuth state: `LINEAR_AXI_AUTH_FILE` or the user configuration directory; never inspect its contents.
 - Generated skill: `src/skill.ts` -> `skills/linear-axi/SKILL.md` via `npm run build:skill`.
 
 ## Execution Context
 
 - Run on: Host
 - Runtime: Node.js 24 or newer.
-- External service: Configured Linear MCP endpoint.
+- External services: Linear GraphQL API and Linear MCP endpoint.
 
 ## Commands
 
@@ -71,6 +72,7 @@ scripts/                # Skill generation script
 skills/linear-axi/      # Generated agent skill (generated -- do not edit)
 src/bin.ts              # Compiled executable entrypoint
 src/cli.ts              # Runtime and router
+src/api/                # Linear GraphQL operations
 src/commands/           # Resource command handlers
 src/lib/                # Shared CLI helpers
 test/                   # Node test suites
@@ -89,20 +91,19 @@ package.json            # Scripts and package metadata
 ## Testing Strategy
 
 - Runner: Node.js built-in `node:test` via `npm test`.
-- Location: `test/*.test.ts`; keep test doubles and helpers local to the relevant file.
+- Location: `test/*.test.ts`; shared fixtures are in `test/fixtures/`.
 - Coverage: No configured threshold.
-- Conventions: Test command output and exit behavior through the exported dispatcher or CLI runtime.
+- Conventions: Test an action through the real CLI process against `test/fixtures/linear-workspace.ts`, as `test/actions-cli.test.ts` does.
 
 ## Security
 
 - Never log `LINEAR_AXI_MCP_TOKEN` or `LINEAR_MCP_TOKEN` values.
-- Never read OAuth state from `LINEAR_AXI_AUTH_FILE` or the default user configuration directory.
-- GitHub Actions publishes with OIDC on version tags; do not add registry tokens to the repository.
+- Never read saved accounts or OAuth state from the user configuration directory.
 
 ## Env
 
 - Node.js: `>=24` from `package.json`; CI uses Node.js 24.
-- Optional configuration: `CODEX_CONFIG`, `LINEAR_AXI_AUTH_FILE`, `LINEAR_AXI_MCP_TOKEN`, `LINEAR_AXI_MCP_URL`, `LINEAR_MCP_TOKEN`.
+- Optional configuration: `CODEX_CONFIG`, `LINEAR_AXI_MCP_TOKEN`, `LINEAR_AXI_MCP_URL`, `LINEAR_MCP_TOKEN`.
 - Local install: `npm ci`.
 
 ## Git
@@ -114,8 +115,8 @@ package.json            # Scripts and package metadata
 
 ## CI
 
-- Pushes: `.github/workflows/ci.yml` installs with `npm ci`, runs `npm run check`, and smoke-tests the packed CLI on Node.js 24.
-- Tags: The release job publishes to npm and creates a GitHub release after tests pass.
+- Pushes: `.github/workflows/ci.yml` installs with `npm ci`, and runs `npm run check` on Node.js 24. The tests include an install of the packed command.
+- Tags: After the check, the release job creates a GitHub release with the packed command.
 
 ## Tool Preferences
 

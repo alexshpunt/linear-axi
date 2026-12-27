@@ -1,4 +1,4 @@
-import type { ParsedFlags, ParseFlagOptions } from "./types.ts";
+import type { FlagValue, ParsedFlags, ParseFlagOptions } from "./types.ts";
 
 export function parseFlags(args: string[], options: ParseFlagOptions = {}): ParsedFlags {
   const parsed: ParsedFlags = { positionals: [] };
@@ -24,7 +24,7 @@ export function parseFlags(args: string[], options: ParseFlagOptions = {}): Pars
       throw usage("empty flag name", ["Run `linear-axi --help`"]);
     }
 
-    let value;
+    let value: Exclude<FlagValue, unknown[] | undefined>;
     if (booleanFlags.has(name)) {
       value = equals === -1 ? true : parseBoolean(arg.slice(equals + 1), name);
     } else if (equals !== -1) {
@@ -40,8 +40,17 @@ export function parseFlags(args: string[], options: ParseFlagOptions = {}): Pars
     }
 
     if (arrayFlags.has(name)) {
-      parsed[name] = [...(parsed[name] ?? []), value];
+      const previous = parsed[name];
+      if (previous !== undefined && !Array.isArray(previous) && typeof previous !== "string") {
+        throw new TypeError("Flag values are not iterable");
+      }
+      parsed[name] = (
+        typeof previous === "string" ? Array.from(previous) : (previous ?? [])
+      ).concat(value);
     } else {
+      // The last value would win and the command would report success without the first one.
+      if (Object.hasOwn(parsed, name))
+        throw usage(`--${name} can be given only once`, ["Run `linear-axi --help`"]);
       parsed[name] = value;
     }
   }
@@ -49,21 +58,21 @@ export function parseFlags(args: string[], options: ParseFlagOptions = {}): Pars
   return parsed;
 }
 
-function parseBoolean(value, flagName) {
+function parseBoolean(value: string, flagName: string): boolean {
   if (value === "true") return true;
   if (value === "false") return false;
-  throw usage(`--${flagName} must be true or false`, [`Run \`linear-axi --help\``]);
+  throw usage(`--${flagName} must be true or false`, ["Run `linear-axi --help`"]);
 }
 
-const ERROR_CODES = {
+const ERROR_CODES: Record<string, string | undefined> = {
   usage: "VALIDATION_ERROR",
   not_found: "NOT_FOUND",
 };
 
-const ERROR_TYPE_MESSAGES = {
+const FALLBACK_ERROR_MESSAGE = "The Linear operation failed.";
+const ERROR_TYPE_MESSAGES: Record<string, string | undefined> = {
   VALIDATION_ERROR: "The command input or saved local configuration is invalid.",
   NOT_FOUND: "The requested Linear resource was not found.",
-  OPERATION_ERROR: "The Linear operation failed.",
 };
 
 export class AxiError extends Error {
@@ -73,7 +82,7 @@ export class AxiError extends Error {
   code: string;
   type: string;
 
-  constructor(kind, message, help: string[] = []) {
+  constructor(kind: string, message: string, help: string[] = []) {
     super(message);
     this.kind = kind;
     this.help = help;
@@ -83,10 +92,10 @@ export class AxiError extends Error {
   }
 }
 
-export function usage(message, help: string[] = []) {
+export function usage(message: string, help: string[] = []) {
   return new AxiError("usage", message, help);
 }
 
-export function errorTypeMessage(code) {
-  return ERROR_TYPE_MESSAGES[code] ?? ERROR_TYPE_MESSAGES.OPERATION_ERROR;
+export function errorTypeMessage(code: string) {
+  return ERROR_TYPE_MESSAGES[code] ?? FALLBACK_ERROR_MESSAGE;
 }

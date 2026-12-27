@@ -1,14 +1,17 @@
-import { parseFlags } from "../args.ts";
+import type { InputRecord, Runtime } from "#axi/types.ts";
+import { requireText } from "./command-input.ts";
+import { parseFlags } from "#axi/args.ts";
 import {
   applyTextFileFlag,
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
-  requireValue,
-} from "../lib/cli-helpers.ts";
-import { compactProjectMutation } from "../lib/linear-format.ts";
+  rejectUnknownFlags,
+} from "#axi/lib/cli-helpers.ts";
+import { compactProjectMutation } from "#axi/lib/linear-format.ts";
 import { groupHelp, projectCreateHelp, projectUpdateHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
+import { applyTextEdits, guardCompleteText, TEXT_EDIT_FLAGS } from "./text-edit.ts";
 import { viewResourceCommand } from "./resource-view.ts";
 import {
   ensureProjectDoesNotExist,
@@ -30,6 +33,7 @@ const PROJECT_MUTATION_FIELDS = [
   "startDate",
   "targetDate",
 ];
+const PROJECT_CREATE_FLAGS = ["help", "description-file", ...PROJECT_MUTATION_FIELDS];
 const PROJECT_CREATE_HELP = [
   'Run `linear-axi projects create --name "Roadmap" --team "<team>"`',
   "Run `linear-axi teams list --fields id,name,key` to choose a team",
@@ -43,7 +47,7 @@ const PROJECT_ID_ON_CREATE_HELP = [
   'Run `linear-axi projects update --id <id> --summary "Updated scope"` to edit an existing project',
 ];
 
-export async function projectCommand(args, runtime) {
+export async function projectCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "projects",
     help: () => groupHelp("projects", ["list", "view", "create", "update"]),
@@ -60,44 +64,51 @@ export async function projectCommand(args, runtime) {
   });
 }
 
-async function createProjectCommand(args, runtime) {
+async function createProjectCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'projects create --name "Roadmap" --team ENG',
   });
   if (parsed.help) return projectCreateHelp();
+  rejectUnknownFlags(parsed, "projects create", PROJECT_CREATE_FLAGS);
   rejectIdOnCreate("project", PROJECT_ID_ON_CREATE_HELP, parsed);
   const toolArgs = collectKnownArgs(parsed, PROJECT_MUTATION_FIELDS);
-  requireValue(
-    toolArgs.name && (toolArgs.team ?? toolArgs.teamId),
-    "creating a project requires --name and --team",
-    PROJECT_CREATE_HELP,
-  );
-  await ensureProjectDoesNotExist(toolArgs.name, toolArgs.team ?? toolArgs.teamId, runtime);
-  return saveProject(toolArgs, runtime, ["create_project", "save_project"]);
-}
-
-async function updateProjectCommand(args, runtime) {
-  const parsed = parseFlags(args, {
-    boolean: ["help"],
-    example: 'projects update --id <id> --summary "Updated scope"',
-  });
-  if (parsed.help) return projectUpdateHelp();
-  const toolArgs = collectKnownArgs(parsed, PROJECT_MUTATION_FIELDS);
-  requireValue(toolArgs.id, "updating a project requires --id", PROJECT_UPDATE_HELP);
+  const message = "creating a project requires --name and --team";
+  const name = requireText(toolArgs.name, message, PROJECT_CREATE_HELP);
+  const team = requireText(toolArgs.team ?? toolArgs.teamId, message, PROJECT_CREATE_HELP);
   await applyTextFileFlag(toolArgs, parsed, {
     flag: "description-file",
     field: "description",
     cwd: runtime.cwd,
   });
-  await ensureProjectExists(toolArgs.id, runtime);
+  await ensureProjectDoesNotExist(name, team, runtime);
+  return saveProject(toolArgs, runtime, ["create_project", "save_project"]);
+}
+
+async function updateProjectCommand(args: string[], runtime: Runtime) {
+  const parsed = parseFlags(args, {
+    boolean: ["help"],
+    example: 'projects update --id <id> --summary "Updated scope"',
+  });
+  if (parsed.help) return projectUpdateHelp();
+  rejectUnknownFlags(parsed, "projects update", [...PROJECT_CREATE_FLAGS, ...TEXT_EDIT_FLAGS]);
+  const toolArgs = collectKnownArgs(parsed, PROJECT_MUTATION_FIELDS);
+  const id = requireText(toolArgs.id, "updating a project requires --id", PROJECT_UPDATE_HELP);
+  await applyTextFileFlag(toolArgs, parsed, {
+    flag: "description-file",
+    field: "description",
+    cwd: runtime.cwd,
+  });
+  const text = { field: "description", view: `linear-axi projects view ${id} --full` } as const;
+  await applyTextEdits(toolArgs, parsed, text, runtime.cwd);
+  guardCompleteText(toolArgs, parsed, text, await ensureProjectExists(id, runtime));
   return saveProject(toolArgs, runtime, ["update_project", "save_project"]);
 }
 
-async function saveProject(toolArgs, runtime, toolNames) {
+async function saveProject(toolArgs: InputRecord, runtime: Runtime, toolNames: readonly string[]) {
   return renderMutation(runtime, {
     toolNames,
-    argsForTool: (toolName) => projectSaveToolArgs(toolName, toolArgs),
+    args: (toolName) => projectSaveToolArgs(toolName, toolArgs),
     help: PROJECT_CREATE_HELP,
     render: (project) => ({ project: compactProjectMutation(project) }),
   });

@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { run } from "../src/cli.ts";
-import type { Runtime } from "../src/types.ts";
+import { run } from "#axi/cli.ts";
+import type { Runtime } from "#axi/types.ts";
 
-test("project description-file preserves complete UTF-8 text and sends no local filename", async () => {
+void test("project description-file preserves complete UTF-8 text and sends no local filename", async () => {
   await mkdir(".tmp", { recursive: true });
   const cwd = await mkdtemp(path.resolve(".tmp/text-files-"));
   const calls: Array<[string, unknown]> = [];

@@ -1,13 +1,13 @@
 {
   "compilerOptions": {
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "outDir": "dist",
-    "rewriteRelativeImportExtensions": true,
-    "rootDir": "src",
+    "noEmit": true,
     "skipLibCheck": true,
     "strict": false,
+    "strictNullChecks": true,
     "target": "ES2024",
     "types": ["node"],
     "verbatimModuleSyntax": true

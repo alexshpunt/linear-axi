@@ -1,0 +1,36 @@
+import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const root = fileURLToPath(new URL("./", import.meta.url));
+const dist = path.join(root, "dist");
+const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+const scratch = await mkdtemp(path.join(root, ".tmp-axi-build-"));
+
+try {
+  // Bundle private source aliases and development packages, so that the installed package needs
+  // only its runtime dependencies.
+  await build({
+    absWorkingDir: root,
+    entryPoints: {
+      bin: "src/bin.ts",
+      worker: "src/worker.ts",
+      "usage-log": "src/usage-log.ts",
+      testing: "test/testing.ts",
+      "testing-network": "test/fixtures/app-renewal-network.mjs",
+    },
+    outdir: scratch,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    external: ["#axi-package", ...Object.keys(manifest.dependencies)],
+  });
+  await mkdir(dist, { recursive: true });
+  for (const entry of await readdir(scratch)) {
+    await rename(path.join(scratch, entry), path.join(dist, entry));
+  }
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}

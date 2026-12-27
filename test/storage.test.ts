@@ -1,10 +1,15 @@
+/// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { LinearStorageClient, MAX_ASSET_BYTES, privateAssetUrl } from "../src/storage.ts";
-import type { LinearAppTokenProvider } from "../src/app-token.ts";
+import { LinearStorageClient, MAX_ASSET_BYTES, privateAssetUrl } from "#axi/storage.ts";
+import { fixtureRequestUrl, fixtureString } from "./fixtures/http.ts";
+import { jsonRecord } from "./fixtures/json.ts";
+import { fixtureGraphqlRequest } from "./fixtures/graphql-request.ts";
+import { LinearPreflightCache } from "#axi/preflight-cache.ts";
+import { LinearRateLimitError, rateLimitInfoFromError } from "#axi/rate-limit.ts";
 
 const asset = "https://uploads.linear.app/workspace/asset/proof.zip";
 const signed = "https://storage.example.org/upload?signature=private-signature";
@@ -28,14 +33,35 @@ function client(
     reservationDenied?: boolean;
     afterPut?: () => void;
     body?: Uint8Array;
+    rateStage?: "reservation" | "put" | "attachment";
+    contextStage?: "reservation" | "put" | "attachment";
   } = {},
 ) {
-  const calls: Array<{ url: string; init?: RequestInit; query?: string; variables?: any }> = [];
+  const calls: Array<{
+    url: string;
+    init?: RequestInit;
+    query?: string;
+    variables?: Record<string, unknown>;
+  }> = [];
   const fetchImpl: typeof fetch = async (url, init) => {
-    const request = init?.method === "POST" ? JSON.parse(init.body as string) : {};
-    calls.push({ url: String(url), init, ...request });
-    const response = (data) => new Response(JSON.stringify({ data }));
-    if (request.query?.startsWith("query StorageScope"))
+    const request = init?.method === "POST" ? fixtureGraphqlRequest(init) : undefined;
+    calls.push({ url: fixtureRequestUrl(url), init, ...request });
+    const response = (data: unknown) => new Response(JSON.stringify({ data }));
+    const stage = request?.query.startsWith("mutation Upload")
+      ? "reservation"
+      : request?.query.startsWith("mutation Attach")
+        ? "attachment"
+        : init?.method === "PUT"
+          ? "put"
+          : undefined;
+    if (stage && stage === options.rateStage)
+      throw new LinearRateLimitError({
+        retryAfterMs: 60000,
+        resetAt: Date.now() + 60000,
+        requestsRemaining: 0,
+      });
+    if (stage && stage === options.contextStage) throw new Error("LINEAR_AUTH_CONTEXT_CHANGED");
+    if (request?.query.startsWith("query StorageScope"))
       return response({
         organization: { urlKey: options.workspace ?? "example" },
         issue: {
@@ -44,7 +70,7 @@ function client(
           url: "https://linear.app/example/issue/ENG-12/proof",
         },
       });
-    if (request.query?.startsWith("mutation Upload")) {
+    if (request?.query.startsWith("mutation Upload")) {
       if (options.reservationDenied)
         return new Response(
           JSON.stringify({
@@ -64,13 +90,13 @@ function client(
       });
     }
     if (init?.method === "PUT") {
-      assert.equal(String(url), signed);
+      assert.equal(fixtureRequestUrl(url), signed);
       assert.deepEqual(Buffer.from(init.body as Uint8Array), bytes);
       options.afterPut?.();
       if (options.put === "lost") throw new Error("fixture-secret private-signature");
       return new Response(null, { status: options.put === "redirect" ? 302 : 200 });
     }
-    if (request.query?.startsWith("mutation Attach")) {
+    if (request?.query.startsWith("mutation Attach")) {
       if (options.attachment === "denied") return new Response("fixture-secret", { status: 403 });
       return response({
         attachmentCreate: {
@@ -82,17 +108,18 @@ function client(
         },
       });
     }
-    if (String(url) === asset) return new Response(Uint8Array.from(options.body ?? bytes));
+    if (fixtureRequestUrl(url) === asset)
+      return new Response(Uint8Array.from(options.body ?? bytes));
     throw new Error("Unexpected fixture request");
   };
   const instance = new LinearStorageClient({
     fetchImpl,
-    tokenProvider: { getToken: async () => "fixture-secret" } as unknown as LinearAppTokenProvider,
+    tokenProvider: { getToken: async () => "fixture-secret" },
   });
   return { instance, calls };
 }
 
-test("upload preserves exact bytes and uses only signed PUT headers, without implicit attachment", async () =>
+void test("upload preserves exact bytes and uses only signed PUT headers, without implicit attachment", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client();
     const result = await instance.upload({ cwd, file: "proof.zip", workspace: "example" });
@@ -105,7 +132,7 @@ test("upload preserves exact bytes and uses only signed PUT headers, without imp
       upload: "applied",
     });
     assert.equal(calls.length, 3);
-    assert.match(calls[1].query!, /makePublic: false/);
+    assert.match(fixtureString(calls[1].query), /makePublic: false/);
     const headers = new Headers(calls[2].init?.headers);
     assert.equal(headers.get("authorization"), null);
     assert.equal(headers.get("x-upload-token"), "upload-only");
@@ -113,7 +140,7 @@ test("upload preserves exact bytes and uses only signed PUT headers, without imp
     assert.ok(!JSON.stringify(result).includes("private-signature"));
   }));
 
-test("HTTP 400 GraphQL permission errors remain explicit and never reach PUT", async () =>
+void test("HTTP 400 GraphQL permission errors remain explicit and never reach PUT", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client({ reservationDenied: true });
     const result = await instance.upload({
@@ -129,7 +156,7 @@ test("HTTP 400 GraphQL permission errors remain explicit and never reach PUT", a
     assert.equal(calls.length, 2);
     assert.ok(!JSON.stringify(result).includes("fixture-secret"));
   }));
-test("explicit issue attachment uses its verified UUID and preserves the uploaded URL", async () =>
+void test("explicit issue attachment uses its verified UUID and preserves the uploaded URL", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client();
     const result = await instance.upload({
@@ -145,7 +172,7 @@ test("explicit issue attachment uses its verified UUID and preserves the uploade
     assert.deepEqual(result.attachment, { id: "attachment-uuid", effect: "applied", url: asset });
   }));
 
-test("permission failure attaching cannot hide the completed upload", async () =>
+void test("permission failure attaching cannot hide the completed upload", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client({ attachment: "denied" });
     const result = await instance.upload({
@@ -164,7 +191,7 @@ test("permission failure attaching cannot hide the completed upload", async () =
     assert.ok(!JSON.stringify(result).includes("fixture-secret"));
   }));
 
-test("malformed acknowledged attachment stays unknown, never a clean rejection", async () =>
+void test("malformed acknowledged attachment stays unknown, never a clean rejection", async () =>
   fixture(async (cwd) => {
     const { instance } = client({ attachment: "malformed" });
     const result = await instance.upload({
@@ -178,7 +205,7 @@ test("malformed acknowledged attachment stays unknown, never a clean rejection",
   }));
 
 for (const put of ["lost", "redirect"] as const) {
-  test(`uncertain PUT (${put}) is not replayed or followed by attachment`, async () =>
+  void test(`uncertain PUT (${put}) is not replayed or followed by attachment`, async () =>
     fixture(async (cwd) => {
       const { instance, calls } = client({ put });
       const result = await instance.upload({
@@ -196,7 +223,7 @@ for (const put of ["lost", "redirect"] as const) {
     }));
 }
 
-test("wrong workspace rejects before any storage mutation", async () =>
+void test("wrong workspace rejects before any storage mutation", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client({ workspace: "other" });
     await assert.rejects(
@@ -206,7 +233,7 @@ test("wrong workspace rejects before any storage mutation", async () =>
     assert.equal(calls.length, 1);
   }));
 
-test("large local file refuses before native authorization or upload", async () =>
+void test("large local file refuses before native authorization or upload", async () =>
   fixture(async (cwd) => {
     await truncate(path.join(cwd, "proof.zip"), MAX_ASSET_BYTES + 1);
     const { instance, calls } = client();
@@ -217,7 +244,7 @@ test("large local file refuses before native authorization or upload", async () 
     assert.equal(calls.length, 0);
   }));
 
-test("cancellation before upload has no network effect", async () =>
+void test("cancellation before upload has no network effect", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client();
     const controller = new AbortController();
@@ -228,7 +255,7 @@ test("cancellation before upload has no network effect", async () =>
     assert.equal(calls.length, 0);
   }));
 
-test("cancellation after PUT preserves the completed upload separately", async () =>
+void test("cancellation after PUT preserves the completed upload separately", async () =>
   fixture(async (cwd) => {
     const controller = new AbortController();
     const { instance, calls } = client({ afterPut: () => controller.abort() });
@@ -245,7 +272,7 @@ test("cancellation after PUT preserves the completed upload separately", async (
     assert.equal(calls.length, 3);
   }));
 
-test("private authorized download preserves original bytes and does not overwrite a local file", async () =>
+void test("private authorized download preserves original bytes and does not overwrite a local file", async () =>
   fixture(async (cwd) => {
     const { instance, calls } = client();
     const output = path.join(cwd, "download.zip");
@@ -266,6 +293,178 @@ for (const url of [
   "https://user:secret@uploads.linear.app/file",
   "https://uploads.linear.app/file?token=secret",
 ]) {
-  test(`private reader refuses credential forwarding to ${url}`, () =>
+  void test(`private reader refuses credential forwarding to ${url}`, () =>
     assert.throws(() => privateAssetUrl(url), /LINEAR_INVALID_ASSET_URL/));
 }
+
+for (const status of [429, 400]) {
+  void test(`storage retains safe HTTP ${status} rate timing and shares the cooldown across clients`, async () =>
+    fixture(async (cwd) => {
+      const endpoint = "https://api.linear.app/graphql";
+      let calls = 0;
+      const fetchImpl: typeof fetch = async () => {
+        calls++;
+        return new Response(
+          JSON.stringify({
+            errors: [{ message: "storage-private-body", extensions: { code: "RATELIMITED" } }],
+          }),
+          {
+            status,
+            headers: { "retry-after": "60", "x-private-header": "storage-private-header" },
+          },
+        );
+      };
+      const create = () => {
+        const cache = new LinearPreflightCache({
+          directory: path.join(cwd, "preflight"),
+          scope: async () => ({
+            connectionId: "fixture",
+            epoch: "one",
+            server: "https://mcp.example.test/mcp",
+          }),
+        });
+        return new LinearStorageClient({
+          tokenProvider: {
+            getToken: async () => "storage-private-token",
+          },
+          fetchImpl: (input, init) => cache.fetch(input, init, fetchImpl),
+          onRateLimit: (headers) => cache.rateLimited(endpoint, headers),
+        });
+      };
+      let firstReset: number | undefined;
+      for (const instance of [create(), create()]) {
+        await assert.rejects(
+          instance.download({
+            workspace: "example",
+            url: asset,
+            output: path.join(cwd, "absent.zip"),
+          }),
+          (error: unknown) => {
+            assert(error instanceof Error);
+            assert.equal(error.message, "LINEAR_RATE_LIMITED");
+            const info = rateLimitInfoFromError(error);
+            assert(info?.retryAfterMs && info.retryAfterMs <= 60000 && info.retryAfterMs > 50000);
+            assert(info.resetAt);
+            if (firstReset) assert.equal(info.resetAt, firstReset);
+            else firstReset = info.resetAt;
+            const encoded = JSON.stringify(error);
+            for (const secret of [
+              "storage-private-body",
+              "storage-private-header",
+              "storage-private-token",
+            ])
+              assert(!encoded.includes(secret));
+            return true;
+          },
+        );
+      }
+      assert.equal(calls, 1);
+      await assert.rejects(readFile(path.join(cwd, "absent.zip")), { code: "ENOENT" });
+    }));
+}
+
+void test("a private asset's rate failure retains metadata without replaying that endpoint", async () =>
+  fixture(async (cwd) => {
+    let assetCalls = 0;
+    const create = () => {
+      const cache = new LinearPreflightCache({
+        directory: path.join(cwd, "asset-preflight"),
+        scope: async () => ({
+          connectionId: "fixture",
+          epoch: "one",
+          server: "https://mcp.example.test/mcp",
+        }),
+      });
+      return new LinearStorageClient({
+        tokenProvider: {
+          getToken: async () => "storage-private-token",
+        },
+        fetchImpl: (input, init) =>
+          cache.fetch(input, init, async (target) => {
+            if (fixtureRequestUrl(target) !== asset)
+              return new Response(
+                JSON.stringify({ data: { organization: { urlKey: "example" } } }),
+              );
+            assetCalls++;
+            return new Response("storage-private-body", {
+              status: 429,
+              headers: { "retry-after": "60" },
+            });
+          }),
+      });
+    };
+    for (const instance of [create(), create()])
+      await assert.rejects(
+        instance.download({
+          workspace: "example",
+          url: asset,
+          output: path.join(cwd, "absent.zip"),
+        }),
+        (error: unknown) => {
+          assert(error instanceof Error);
+          assert.equal(error.message, "LINEAR_RATE_LIMITED");
+          assert(rateLimitInfoFromError(error)?.retryAfterMs);
+          assert(!JSON.stringify(error).includes("storage-private-body"));
+          return true;
+        },
+      );
+    assert.equal(assetCalls, 1);
+  }));
+
+for (const stage of ["reservation", "put", "attachment"] as const) {
+  void test(`a rate-limited ${stage} retains safe metadata and independent upload effects`, async () =>
+    fixture(async (cwd) => {
+      const { instance, calls } = client({ rateStage: stage });
+      const receipt = await instance.upload({
+        cwd,
+        file: "proof.zip",
+        workspace: "example",
+        issue: "ENG-12",
+      });
+      assert.equal(
+        receipt.upload,
+        stage === "attachment" ? "applied" : stage === "put" ? "unknown" : "not-applied",
+      );
+      const outcome = stage === "attachment" ? receipt.attachment : receipt;
+      assert(outcome);
+      assert.equal(outcome.error, "LINEAR_RATE_LIMITED");
+      if (stage === "attachment") assert.equal(receipt.attachment?.effect, "unknown");
+      const info = jsonRecord(outcome.rateLimit);
+      assert.equal(info.retryAfterMs, 60000);
+      assert.equal(info.requestsRemaining, 0);
+      assert.equal(calls.length, stage === "reservation" ? 2 : stage === "put" ? 3 : 4);
+      assert(!JSON.stringify(receipt).includes("fixture-secret"));
+      assert(!JSON.stringify(receipt).includes("private-signature"));
+    }));
+  void test(`a changed authorization context during ${stage} is not replaced by a generic failure`, async () =>
+    fixture(async (cwd) => {
+      const { instance, calls } = client({ contextStage: stage });
+      const receipt = await instance.upload({
+        cwd,
+        file: "proof.zip",
+        workspace: "example",
+        issue: "ENG-12",
+      });
+      const outcome = stage === "attachment" ? receipt.attachment : receipt;
+      assert.equal(outcome?.error, "LINEAR_AUTH_CONTEXT_CHANGED");
+      assert.equal(
+        receipt.upload,
+        stage === "attachment" ? "applied" : stage === "put" ? "unknown" : "not-applied",
+      );
+      assert.equal(calls.length, stage === "reservation" ? 2 : stage === "put" ? 3 : 4);
+    }));
+}
+
+void test("download preserves an authorization-context refusal from the fetch boundary", async () =>
+  fixture(async (cwd) => {
+    const instance = new LinearStorageClient({
+      tokenProvider: { getToken: async () => "synthetic" },
+      fetchImpl: async () => {
+        throw new Error("LINEAR_AUTH_CONTEXT_CHANGED");
+      },
+    });
+    await assert.rejects(
+      instance.download({ workspace: "example", url: asset, output: path.join(cwd, "absent.zip") }),
+      { message: "LINEAR_AUTH_CONTEXT_CHANGED" },
+    );
+  }));

@@ -1,19 +1,23 @@
-import { collapseHome } from "../config.ts";
-import { formatCommandArg } from "../lib/cli-helpers.ts";
-import { paginationInfo } from "../lib/linear-format.ts";
-import { asArray, callAvailableTool, extractData } from "../lib/mcp-tools.ts";
-import { extractWorkspaceName, readRepoProject, validateRepoProject } from "../lib/repo-project.ts";
+import { collapseHome } from "#axi/config.ts";
+import { formatCommandArg } from "#axi/lib/cli-helpers.ts";
+import { paginationInfo } from "#axi/lib/linear-format.ts";
+import { asArray, callAvailableTool, extractData } from "#axi/lib/mcp-tools.ts";
+import {
+  extractWorkspaceName,
+  readRepoProject,
+  validateRepoProject,
+} from "#axi/lib/repo-project.ts";
 import { mcpErrorMessage, workspaceName } from "./shared.ts";
-import type { InputRecord } from "../types.ts";
+import type { InputRecord, Runtime } from "#axi/types.ts";
 
-export async function homeCommand(runtime) {
+export async function homeCommand(runtime: Runtime) {
   let issueCount = 0;
   let issueMore = false;
-  let error;
+  let error: string | undefined;
   const repoProject = await readRepoProject(runtime.cwd);
 
   const output: InputRecord = {
-    bin: collapseHome(runtime.binPath),
+    bin: collapseHome(runtime.binPath ?? "linear-axi"),
     description: "Linear project dashboard",
     workspace: await linearWorkspaceName(runtime),
   };
@@ -31,9 +35,8 @@ export async function homeCommand(runtime) {
     return output;
   }
 
-  let validatedProject = repoProject;
   try {
-    validatedProject = await validateRepoProject(repoProject, runtime);
+    const validatedProject = await validateRepoProject(repoProject, runtime);
     const result = await runtime.client.callTool("list_issues", {
       assignee: "me",
       limit: 10,
@@ -74,7 +77,7 @@ export async function homeCommand(runtime) {
   return output;
 }
 
-async function linearWorkspaceName(runtime) {
+async function linearWorkspaceName(runtime: Runtime) {
   try {
     const result = await callAvailableTool(
       runtime,
@@ -87,7 +90,7 @@ async function linearWorkspaceName(runtime) {
   }
 }
 
-function isInvalidRepoProject(error) {
+function isInvalidRepoProject(error: string | undefined) {
   return (
     typeof error === "string" && error.startsWith("The saved default Linear project does not exist")
   );

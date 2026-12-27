@@ -1,3 +1,5 @@
+import { asArrayOfUnknown, asRecord, type InputRecord } from "#axi/types.ts";
+
 /** A bounded, explicit direct-child collection, independent of full-text search. */
 export interface NativeChildrenInput {
   workspace: string;
@@ -42,10 +44,10 @@ export function nativeChildrenQuery(input: NativeChildrenInput) {
     },
   };
 }
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("LINEAR_INVALID_RESPONSE");
-  return value as Record<string, unknown>;
+function record(value: unknown): InputRecord {
+  const result = asRecord(value);
+  if (!result) throw new Error("LINEAR_INVALID_RESPONSE");
+  return result;
 }
 export function nativeChildrenPage(data: unknown, input: NativeChildrenInput): NativeChildrenPage {
   const root = record(data);
@@ -60,26 +62,28 @@ export function nativeChildrenPage(data: unknown, input: NativeChildrenInput): N
     throw new Error("LINEAR_IDENTITY_MISMATCH");
   const page = record(root.children),
     info = record(page.pageInfo);
-  if (
-    !Array.isArray(page.nodes) ||
-    page.nodes.length > (input.limit ?? 50) ||
-    typeof info.hasNextPage !== "boolean"
-  )
+  const nodes = asArrayOfUnknown(page.nodes);
+  if (!nodes || nodes.length > (input.limit ?? 50) || typeof info.hasNextPage !== "boolean")
     throw new Error("LINEAR_INVALID_RESPONSE");
-  const items = page.nodes.map((value) => {
-    const row = record(value);
-    const parentId = record(row.parent).id;
+  const items = nodes.map((value) => {
+    const { id, identifier, title, url: address, parent: issueParent } = record(value);
+    const parentId = record(issueParent).id;
     if (typeof parentId !== "string" || parentId.toLowerCase() !== input.parentId.toLowerCase())
       throw new Error("LINEAR_IDENTITY_MISMATCH");
     if (
-      ![row.id, row.identifier, row.title, row.url].every(
-        (value) => typeof value === "string" && value,
-      )
+      typeof id !== "string" ||
+      !id ||
+      typeof identifier !== "string" ||
+      !identifier ||
+      typeof title !== "string" ||
+      !title ||
+      typeof address !== "string" ||
+      !address
     )
       throw new Error("LINEAR_INVALID_RESPONSE");
     let url: URL;
     try {
-      url = new URL(row.url as string);
+      url = new URL(address);
     } catch {
       throw new Error("LINEAR_INVALID_RESPONSE");
     }
@@ -89,13 +93,13 @@ export function nativeChildrenPage(data: unknown, input: NativeChildrenInput): N
       url.username ||
       url.password ||
       url.port ||
-      !url.pathname.startsWith(`/${input.workspace}/issue/${row.identifier}/`)
+      !url.pathname.startsWith(`/${input.workspace}/issue/${identifier}/`)
     )
       throw new Error("LINEAR_IDENTITY_MISMATCH");
     return {
-      id: row.identifier as string,
-      uuid: row.id as string,
-      title: row.title as string,
+      id: identifier,
+      uuid: id,
+      title,
       url: url.href,
       parentId,
     };
@@ -115,6 +119,6 @@ export function nativeChildrenPage(data: unknown, input: NativeChildrenInput): N
     parentId: input.parentId.toLowerCase(),
     items,
     hasMore: info.hasNextPage,
-    ...(info.hasNextPage ? { cursor: cursor as string } : {}),
+    ...(info.hasNextPage && typeof cursor === "string" ? { cursor } : {}),
   };
 }

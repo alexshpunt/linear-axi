@@ -1,15 +1,19 @@
-import { parseFlags, usage } from "../args.ts";
+import { asRecord, type InputRecord, type ParsedFlags, type Runtime } from "#axi/types.ts";
+import { optionalText, requireText } from "./command-input.ts";
+import { parseFlags, usage } from "#axi/args.ts";
 import {
   applyTextFileFlag,
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
+  rejectUnknownFlags,
   requireValue,
-} from "../lib/cli-helpers.ts";
-import { compactDocumentDetail, compactDocumentMutation } from "../lib/linear-format.ts";
-import { applyRepoProjectDefault } from "../lib/repo-project.ts";
+} from "#axi/lib/cli-helpers.ts";
+import { compactDocumentDetail, compactDocumentMutation } from "#axi/lib/linear-format.ts";
+import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { documentCreateHelp, documentUpdateHelp, documentViewHelp, groupHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
+import { applyTextEdits, guardCompleteText, TEXT_EDIT_FLAGS } from "./text-edit.ts";
 import { ensureDocumentExists, renderDetailView, renderMutation } from "./shared.ts";
 
 const DOCUMENT_MUTATION_FIELDS = [
@@ -24,6 +28,7 @@ const DOCUMENT_MUTATION_FIELDS = [
   "icon",
   "content",
 ];
+const DOCUMENT_CREATE_FLAGS = ["help", "content-file", ...DOCUMENT_MUTATION_FIELDS];
 const DOCUMENT_CREATE_HELP = ['Run `linear-axi documents create --title "Spec" --team "<team>"`'];
 const DOCUMENT_UPDATE_HELP = [
   'Run `linear-axi documents update --id <id> --content "Updated"`',
@@ -34,7 +39,7 @@ const DOCUMENT_ID_ON_CREATE_HELP = [
   'Run `linear-axi documents update --id <id> --content "Updated"` to edit an existing document',
 ];
 
-export async function documentCommand(args, runtime) {
+export async function documentCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "documents",
     help: () => groupHelp("documents", ["list", "view", "create", "update"]),
@@ -52,46 +57,55 @@ export async function documentCommand(args, runtime) {
   });
 }
 
-async function viewDocumentCommand(args, runtime) {
+async function viewDocumentCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, { boolean: ["help", "full"], example: "documents view <id>" });
   if (parsed.help) return documentViewHelp();
-  const id = parsed.positionals[0] ?? parsed.id;
+  const id = parsed.positionals[0] ?? optionalText(parsed.id);
   if (!id) throw usage("document id is required", ["Run `linear-axi documents view <id>`"]);
   const detail = await ensureDocumentExists(id, runtime);
   return renderDetailView({
     resource: "document",
     detail,
-    full: parsed.full,
+    full: Boolean(parsed.full),
     compact: (document) => compactDocumentDetail(document, id),
     fullCommand: `linear-axi documents view ${id} --full`,
+    text: asRecord(detail)?.content,
   });
 }
 
-async function createDocumentCommand(args, runtime) {
+async function createDocumentCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'documents create --title "Spec" --team ENG',
   });
   if (parsed.help) return documentCreateHelp();
+  rejectUnknownFlags(parsed, "documents create", DOCUMENT_CREATE_FLAGS);
   rejectIdOnCreate("document", DOCUMENT_ID_ON_CREATE_HELP, parsed);
   const toolArgs = await documentToolArgs(parsed, runtime, { applyDefaultProject: true });
   requireValue(toolArgs.title, "creating a document requires --title", DOCUMENT_CREATE_HELP);
   return saveDocument(toolArgs, runtime, ["create_document", "save_document"]);
 }
 
-async function updateDocumentCommand(args, runtime) {
+async function updateDocumentCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'documents update --id <id> --content "Updated"',
   });
   if (parsed.help) return documentUpdateHelp();
+  rejectUnknownFlags(parsed, "documents update", [...DOCUMENT_CREATE_FLAGS, ...TEXT_EDIT_FLAGS]);
   const toolArgs = await documentToolArgs(parsed, runtime);
-  requireValue(toolArgs.id, "updating a document requires --id", DOCUMENT_UPDATE_HELP);
-  await ensureDocumentExists(toolArgs.id, runtime);
+  const id = requireText(toolArgs.id, "updating a document requires --id", DOCUMENT_UPDATE_HELP);
+  const text = { field: "content", view: `linear-axi documents view ${id} --full` } as const;
+  await applyTextEdits(toolArgs, parsed, text, runtime.cwd);
+  guardCompleteText(toolArgs, parsed, text, await ensureDocumentExists(id, runtime));
   return saveDocument(toolArgs, runtime, ["update_document", "save_document"]);
 }
 
-async function documentToolArgs(parsed, runtime, options: { applyDefaultProject?: boolean } = {}) {
+async function documentToolArgs(
+  parsed: ParsedFlags,
+  runtime: Runtime,
+  options: { applyDefaultProject?: boolean } = {},
+) {
   const toolArgs = collectKnownArgs(parsed, DOCUMENT_MUTATION_FIELDS);
   if (
     options.applyDefaultProject &&
@@ -113,7 +127,7 @@ async function documentToolArgs(parsed, runtime, options: { applyDefaultProject?
   return toolArgs;
 }
 
-async function saveDocument(toolArgs, runtime, toolNames) {
+async function saveDocument(toolArgs: InputRecord, runtime: Runtime, toolNames: readonly string[]) {
   return renderMutation(runtime, {
     toolNames,
     args: toolArgs,
