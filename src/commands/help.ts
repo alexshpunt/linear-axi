@@ -1,10 +1,10 @@
-import { fieldHint } from "../lib/linear-format.ts";
+import { fieldHint } from "#axi/lib/linear-format.ts";
 import { DEFAULT_LIMIT, PROJECT_SCOPED_LIST_ALIASES } from "./shared.ts";
 
 export function topHelp() {
   return `usage: linear-axi [command] [args] [flags]
-commands[15]:
-  (none)=dashboard, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources, assets
+commands[16]:
+  (none)=dashboard, usage, init, auth, issues, projects, teams, users, comments, documents, milestones, cycles, statuses, labels, search, resources, assets
 flags[3]:
   --help, -h, -v/-V/--version
 examples:
@@ -17,10 +17,11 @@ examples:
   linear-axi issues update --id LIN-123 --state Done
   linear-axi comments create --issue LIN-123 --body "Ready for review."
   linear-axi update --check
-env[16]:
+env[17]:
   LINEAR_AXI_ENV_FILE, LINEAR_AXI_MCP_URL, LINEAR_AXI_MCP_TOKEN, LINEAR_MCP_TOKEN, LINEAR_AXI_AUTH_FILE,
-  CODEX_CONFIG, LINEAR_AXI_PERSONA_CONFIG, LINEAR_AXI_ROLE, LINEAR_AXI_TEAM, LINEAR_AXI_GRAPHQL_URL,
-  LINEAR_AXI_TOKEN_URL, LINEAR_AXI_TOKEN_FILE, LINEAR_AXI_TOKEN_SCOPE, LINEAR_AXI_APP_SCOPE_FILE, LINEAR_AXI_CLIENT_ID, LINEAR_AXI_CLIENT_SECRET
+  CODEX_CONFIG, LINEAR_AXI_GRAPHQL_URL,
+  LINEAR_AXI_TOKEN_URL, LINEAR_AXI_TOKEN_FILE, LINEAR_AXI_TOKEN_SCOPE, LINEAR_AXI_APP_SCOPE_FILE, LINEAR_AXI_CLIENT_ID, LINEAR_AXI_CLIENT_SECRET,
+  LINEAR_AXI_CONNECTION_FILE, LINEAR_AXI_OAUTH_CLIENT_ID, LINEAR_AXI_OAUTH_REDIRECT_URI, LINEAR_AXI_OAUTH_CONFIG_FILE
 `;
 }
 
@@ -36,8 +37,8 @@ examples:
 `;
 }
 
-export function groupHelp(name, subcommands) {
-  const examples = {
+export function groupHelp(name: string, subcommands: readonly string[]) {
+  const examples: Record<string, string[]> = {
     issues: [
       "linear-axi issues list --assignee me --all-projects --limit 25",
       "linear-axi issues view LIN-123",
@@ -85,7 +86,7 @@ ${(examples[name] ?? [`linear-axi ${name} list`]).map((example) => `  ${example}
 `;
 }
 
-export function listAliasHelp(alias) {
+export function listAliasHelp(alias: string) {
   const projectScopedList = PROJECT_SCOPED_LIST_ALIASES.includes(alias);
   const projectScopeHelp = projectScopedList
     ? `  --all-projects
@@ -350,6 +351,55 @@ examples:
 `;
 }
 
+export function managedAuthHelp() {
+  return `usage: linear-axi auth <action> [flags]
+actions:
+  status   verify the selected identity and show actual capabilities
+  list     list saved names, identities, capabilities and the explicit default
+  select   verify a saved connection by --id without changing the shared default
+  rename   rename --id with --name
+  default  assign --id for new sessions, or --id none to clear it
+  login    add a named browser OAuth connection without logging out
+  import   add a named personal API key or OAuth token from private stdin
+  connect-app add a verified App connection using its existing local cached token
+  enable-app-renewal pin the selected installed App's original client/scopes locally; require --scope
+  finish   complete manual sign-in using a callback URL from private stdin
+  logout   remove the selected saved connection locally for every session
+  revoke   explicitly revoke the selected OAuth grant when supported
+flags:
+  --json                 emit the safe JSON status/event protocol
+  --id <UUID|none>       saved connection ID; none is valid for default only
+  --name <name>          nonsecret connection name, up to 120 characters
+  --actor user|app       default user; app requires your configured OAuth client
+  --method mcp|oauth     MCP OAuth or configured own-app OAuth; MCP is user-only
+  --scope <scopes>        login defaults to read; enable-app-renewal requires the exact original scopes
+  --manual               print the authorization URL without a callback listener
+  --timeout <ms>         callback wait, default 120000; range 100–300000
+private input:
+  Send import JSON with type (api-key or oauth), token and optional name on private stdin.
+  Send finish JSON with callbackUrl on private stdin.
+  Keep tokens and callback URLs out of command arguments, chat and shell history.
+selection:
+  LINEAR_AXI_CONNECTION_ID selects a saved UUID; none explicitly disables access.
+  Without it, use only the explicitly assigned default, never an arbitrary account.
+  Pi keeps active selection per session. Switching does not change another session.
+  Logout removes the selected saved profile for all its sessions and clears its default.
+  Local logout does not revoke access in Linear; revoke is a separate remote action.
+  Adding a connection does not automatically assign a default.
+  MCP OAuth uses PKCE, needs no shared product app and does not guarantee native API/file access.
+  Own-app OAuth uses LINEAR_AXI_OAUTH_CLIENT_ID or LINEAR_AXI_OAUTH_CONFIG_FILE.
+  Never distribute a shared client secret.
+  App renewal requires unchanged LINEAR_AXI_CLIENT_ID, LINEAR_AXI_CLIENT_SECRET and explicit app scopes.
+  Enablement sends no HTTP requests. Renewal verifies the same App/workspace before replacing its token.
+examples:
+  linear-axi auth list --json
+  linear-axi auth login --method mcp --name Personal --scope read --json
+  linear-axi auth login --method oauth --actor app --name App --manual --json
+  linear-axi auth finish --json
+  linear-axi auth select --id <UUID> --json
+  linear-axi auth default --id <UUID> --json
+`;
+}
 export function authLoginHelp() {
   return `usage: linear-axi auth login [--manual] [--timeout <ms>]
 flags:
@@ -376,7 +426,7 @@ examples:
 `;
 }
 
-const GROUP_FLAG_HELP = {
+const GROUP_FLAG_HELP: Record<string, string[]> = {
   issues: [
     "flags{list}:\n  --assignee <user>, --state <state>, --team <team>, --project <project>, --all-projects, --query <text>, --label <label>, --limit <n> (default 50), --fields <a,b,c>, --full",
     "flags{view}:\n  --full (show complete description without truncation)",
@@ -400,6 +450,6 @@ const GROUP_FLAG_HELP = {
   ],
 };
 
-function groupFlagHelp(name) {
-  return GROUP_FLAG_HELP[name]?.join("\n") ?? "";
+function groupFlagHelp(name: string) {
+  return Object.hasOwn(GROUP_FLAG_HELP, name) ? GROUP_FLAG_HELP[name].join("\n") : "";
 }

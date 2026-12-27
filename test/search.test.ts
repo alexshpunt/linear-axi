@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { run } from "../src/cli.ts";
-import type { Runtime } from "../src/types.ts";
+import { run } from "#axi/cli.ts";
+import type { Runtime } from "#axi/types.ts";
 
 function runtime(
   responses: Record<string, unknown>,
@@ -21,7 +21,7 @@ function runtime(
     },
   };
 }
-test("native search CLI forwards explicit scope, pagination and comment coverage without MCP calls", async () => {
+void test("native search CLI forwards explicit scope, pagination and comment coverage without MCP calls", async () => {
   const r = runtime({});
   let input;
   r.searchClient = {
@@ -61,7 +61,7 @@ test("native search CLI forwards explicit scope, pagination and comment coverage
     /unsupported search flag/,
   );
 });
-test("native child search forwards the verified parent UUID and refuses other kinds before dispatch", async () => {
+void test("native child search forwards the verified parent UUID and refuses other kinds before dispatch", async () => {
   const parentId = "01234567-89ab-4cde-8fab-0123456789ab";
   const r = runtime({});
   const inputs: unknown[] = [];
@@ -120,7 +120,7 @@ test("native child search forwards the verified parent UUID and refuses other ki
     );
   assert.equal(inputs.length, 1);
 });
-test("directory search verifies workspace and forwards only the real API lookup fields", async () => {
+void test("directory search verifies workspace and forwards only the real API lookup fields", async () => {
   const calls: Array<[string, unknown]> = [];
   const r = runtime(
     {
@@ -144,7 +144,7 @@ test("directory search verifies workspace and forwards only the real API lookup 
   );
   assert.equal(calls.length, 3);
 });
-test("parent directories require a scope and mark bounded coverage without inventing full-text search", async () => {
+void test("parent directories require a scope and mark bounded coverage without inventing full-text search", async () => {
   const r = runtime({
     get_workspace: { url: "https://linear.app/example" },
     list_cycles: [
@@ -194,7 +194,7 @@ test("parent directories require a scope and mark bounded coverage without inven
     /LINEAR_LOOKUP_INCOMPLETE/,
   );
 });
-test("directory empty release/view payloads are valid and MCP failures never expose private bodies", async () => {
+void test("directory empty release/view payloads are valid and MCP failures never expose private bodies", async () => {
   const r = runtime({
     get_workspace: { url: "https://linear.app/example" },
     list_releases: { releases: [], hasNextPage: false },
@@ -214,7 +214,7 @@ test("directory empty release/view payloads are valid and MCP failures never exp
   );
 });
 
-test("resource reads reject unsupported types and mismatched IDs", async () => {
+void test("resource reads reject unsupported types and mismatched IDs", async () => {
   const r = runtime({
     get_workspace: { url: "https://linear.app/example" },
     get_user: { id: "other", name: "Other" },

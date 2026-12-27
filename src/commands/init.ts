@@ -1,24 +1,26 @@
+import type { Runtime } from "#axi/types.ts";
+import { optionalText } from "./command-input.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseFlags, usage } from "../args.ts";
-import { collapseHome } from "../config.ts";
-import { renderToon } from "../format.ts";
-import { formatCommandArg } from "../lib/cli-helpers.ts";
+import { parseFlags, usage } from "#axi/args.ts";
+import { collapseHome } from "#axi/config.ts";
+import { renderToon } from "#axi/format.ts";
+import { formatCommandArg } from "#axi/lib/cli-helpers.ts";
 import {
   findGitRoot,
   projectFileValue,
   readProjectFile,
   validateRepoProject,
-} from "../lib/repo-project.ts";
+} from "#axi/lib/repo-project.ts";
 import { initHelp } from "./help.ts";
 
-export async function initCommand(args, runtime) {
+export async function initCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help", "force"],
     example: 'init --project "Roadmap"',
   });
   if (parsed.help) return initHelp();
-  const project = String(parsed.project ?? parsed.positionals[0] ?? "").trim();
+  const project = (optionalText(parsed.project) ?? parsed.positionals.at(0) ?? "").trim();
   if (!project) {
     throw usage("--project is required", ['Run `linear-axi init --project "<project>"`']);
   }
@@ -31,7 +33,7 @@ export async function initCommand(args, runtime) {
   }
 
   const path = join(repo, ".linear-project");
-  let existing;
+  let existing: Awaited<ReturnType<typeof readProjectFile>>;
   try {
     existing = await readProjectFile(path);
   } catch (error) {
@@ -70,6 +72,6 @@ export async function initCommand(args, runtime) {
   });
 }
 
-async function writeProjectFile(path, repoProject) {
+async function writeProjectFile(path: string, repoProject: Parameters<typeof projectFileValue>[0]) {
   await writeFile(path, `${JSON.stringify(projectFileValue(repoProject), null, 2)}\n`, "utf8");
 }

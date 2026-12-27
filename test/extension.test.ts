@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { rm } from "node:fs/promises";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerLinearExtension } from "../src/extension.ts";
+import { registerLinearExtension } from "#axi/extension.ts";
 
 type Dispatcher = NonNullable<Parameters<typeof registerLinearExtension>[2]>;
 type RegisteredTool = {
@@ -14,12 +13,12 @@ type RegisteredTool = {
 function register(dispatch: Dispatcher) {
   let tool: RegisteredTool | undefined;
   let closed = false;
-  const pi = {
-    registerTool: (definition: unknown) => {
+  const pi: Parameters<typeof registerLinearExtension>[0] = {
+    registerTool: (definition) => {
       tool = definition as RegisteredTool;
       return definition;
     },
-  } as unknown as ExtensionAPI;
+  };
 
   registerLinearExtension(
     pi,
@@ -40,7 +39,7 @@ function register(dispatch: Dispatcher) {
   return { tool, closed: () => closed };
 }
 
-test("registers a pi tool that forwards linear-axi arguments and closes the client", async () => {
+void test("registers a pi tool that forwards linear-axi arguments and closes the client", async () => {
   let received;
   const extension = register(async (args) => {
     received = args;
@@ -52,7 +51,7 @@ test("registers a pi tool that forwards linear-axi arguments and closes the clie
     { action: "issues", args: ["list", "--assignee", "me"] },
     undefined,
     undefined,
-    { cwd: "/tmp/project" },
+    { cwd: "/tmp/project", sessionManager: { getSessionId: () => "fixture-session" } },
   );
 
   assert.deepEqual(received, ["issues", "list", "--assignee", "me"]);
@@ -60,7 +59,7 @@ test("registers a pi tool that forwards linear-axi arguments and closes the clie
   assert.equal(extension.closed(), true);
 });
 
-test("maps the dashboard action to the no-argument command", async () => {
+void test("maps the dashboard action to the no-argument command", async () => {
   let received;
   const extension = register(async (args) => {
     received = args;
@@ -69,12 +68,13 @@ test("maps the dashboard action to the no-argument command", async () => {
 
   await extension.tool.execute("call-2", { action: "dashboard" }, undefined, undefined, {
     cwd: "/tmp/project",
+    sessionManager: { getSessionId: () => "fixture-session" },
   });
 
   assert.deepEqual(received, []);
 });
 
-test("uses manual OAuth login because pi tools cannot stream the browser URL", async () => {
+void test("uses manual OAuth login because pi tools cannot stream the browser URL", async () => {
   let received;
   const extension = register(async (args) => {
     received = args;
@@ -86,13 +86,13 @@ test("uses manual OAuth login because pi tools cannot stream the browser URL", a
     { action: "auth", args: ["login"] },
     undefined,
     undefined,
-    { cwd: "/tmp/project" },
+    { cwd: "/tmp/project", sessionManager: { getSessionId: () => "fixture-session" } },
   );
 
   assert.deepEqual(received, ["auth", "login", "--manual"]);
 });
 
-test("closes the client and returns a normalized error when dispatch fails", async () => {
+void test("closes the client and returns a normalized error when dispatch fails", async () => {
   const extension = register(async () => {
     throw new Error("request failed");
   });
@@ -100,20 +100,21 @@ test("closes the client and returns a normalized error when dispatch fails", asy
   await assert.rejects(
     extension.tool.execute("call-4", { action: "issues", args: ["list"] }, undefined, undefined, {
       cwd: "/tmp/project",
+      sessionManager: { getSessionId: () => "fixture-session" },
     }),
     /error: request failed/,
   );
   assert.equal(extension.closed(), true);
 });
 
-test("saves oversized pi tool output to a temporary file", async () => {
+void test("saves oversized pi tool output to a temporary file", async () => {
   const extension = register(async () => `issues: ${"x".repeat(60_000)}`);
   const result = await extension.tool.execute(
     "call-5",
     { action: "issues" },
     undefined,
     undefined,
-    { cwd: "/tmp/project" },
+    { cwd: "/tmp/project", sessionManager: { getSessionId: () => "fixture-session" } },
   );
   const text = result.content[0].text;
   const outputPath = /Full output saved to: (.+)]$/.exec(text)?.[1];

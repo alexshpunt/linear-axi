@@ -1,15 +1,25 @@
-export function projectMatches(project, value, options: { normalizeIdentifiers?: boolean } = {}) {
-  if (!project || typeof project !== "object" || Array.isArray(project)) return false;
+import { asRecord } from "#axi/types.ts";
+import { valueText } from "./value-text.ts";
+
+export function projectMatches(
+  input: unknown,
+  value: string,
+  options: { normalizeIdentifiers?: boolean } = {},
+): boolean {
+  const project = asRecord(input);
+  if (!project) return false;
   const normalizedValue = normalizeText(value);
   const identifierMatches = options.normalizeIdentifiers
     ? normalizeText(project.id) === normalizedValue ||
       normalizeText(project.slugId) === normalizedValue
     : project.id === value || project.slugId === value;
-  let slug;
+  let slug: string | undefined;
   try {
-    const url = new URL(project.url);
-    if (url.protocol === "https:" && url.hostname === "linear.app") {
-      slug = /^\/[^/]+\/project\/([^/]+)(?:\/overview)?\/?$/u.exec(url.pathname)?.[1];
+    if (typeof project.url === "string") {
+      const url = new URL(project.url);
+      if (url.protocol === "https:" && url.hostname === "linear.app") {
+        slug = /^\/[^/]+\/project\/([^/]+)(?:\/overview)?\/?$/u.exec(url.pathname)?.[1];
+      }
     }
   } catch {
     /* A missing or invalid URL provides no extra identity. */
@@ -23,8 +33,8 @@ export function projectMatches(project, value, options: { normalizeIdentifiers?:
   );
 }
 
-function normalizeText(value) {
-  return String(value ?? "")
+function normalizeText(value: unknown): string {
+  return valueText(value ?? "")
     .trim()
     .toLocaleLowerCase();
 }

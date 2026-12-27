@@ -1,13 +1,14 @@
-import { parseFlags, usage } from "../args.ts";
+import { asRecord, type InputRecord, type ParsedFlags, type Runtime } from "#axi/types.ts";
+import { requireText } from "./command-input.ts";
+import { parseFlags, usage } from "#axi/args.ts";
 import {
   applyTextFileFlag,
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
-  requireValue,
-} from "../lib/cli-helpers.ts";
-import { compactIssueDetail, compactIssueMutation } from "../lib/linear-format.ts";
-import { applyRepoProjectDefault } from "../lib/repo-project.ts";
+} from "#axi/lib/cli-helpers.ts";
+import { compactIssueDetail, compactIssueMutation } from "#axi/lib/linear-format.ts";
+import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { groupHelp, issueCreateHelp, issueUpdateHelp, issueViewHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
 import {
@@ -44,7 +45,7 @@ const ISSUE_ID_ON_CREATE_HELP = [
   'Run `linear-axi issues update --id LIN-123 --state "Done"` to edit an existing issue',
 ];
 
-export async function issueCommand(args, runtime) {
+export async function issueCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "issues",
     help: () => groupHelp("issues", ["list", "view", "create", "update"]),
@@ -62,7 +63,7 @@ export async function issueCommand(args, runtime) {
   });
 }
 
-async function viewIssueCommand(args, runtime) {
+async function viewIssueCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, { boolean: ["help", "full"], example: "issues view LIN-123" });
   if (parsed.help) return issueViewHelp();
   const id = parsed.positionals[0];
@@ -73,16 +74,19 @@ async function viewIssueCommand(args, runtime) {
       "Run `linear-axi issues view <id>` to view one issue",
     ]);
   const detail = await ensureIssueExists(id, runtime);
+  // The view lists an estimate only when the issue has one.
+  const record = asRecord(detail);
+  if (record?.estimate === null) delete record.estimate;
   return renderDetailView({
     resource: "issue",
     detail,
-    full: parsed.full,
+    full: Boolean(parsed.full),
     compact: compactIssueDetail,
     fullCommand: `linear-axi issues view ${id} --full`,
   });
 }
 
-async function createIssueCommand(args, runtime) {
+async function createIssueCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     array: ["label"],
@@ -95,19 +99,17 @@ async function createIssueCommand(args, runtime) {
     command: "linear-axi issues create",
     requireProject: true,
   });
-  requireValue(
-    toolArgs.title && toolArgs.team,
-    "creating an issue requires --title and --team",
-    ISSUE_CREATE_HELP,
-  );
-  await ensureIssueDoesNotExist(toolArgs.title, toolArgs.team, runtime);
+  const message = "creating an issue requires --title and --team";
+  const title = requireText(toolArgs.title, message, ISSUE_CREATE_HELP);
+  const team = requireText(toolArgs.team, message, ISSUE_CREATE_HELP);
+  await ensureIssueDoesNotExist(title, team, runtime);
   return saveIssue(toolArgs, runtime, [
     'Run `linear-axi issues create --title "Title" --team "<team>"`',
     "Run `linear-axi projects list --full` to confirm project/team compatibility",
   ]);
 }
 
-async function updateIssueCommand(args, runtime) {
+async function updateIssueCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     array: ["label"],
@@ -116,12 +118,12 @@ async function updateIssueCommand(args, runtime) {
   if (parsed.help) return issueUpdateHelp();
   const toolArgs = await issueToolArgs(parsed, runtime);
   if (!toolArgs.id) await applyRepoProjectDefault(toolArgs, runtime);
-  requireValue(toolArgs.id, "updating an issue requires --id", ISSUE_UPDATE_HELP);
-  await ensureIssueExists(toolArgs.id, runtime);
+  const id = requireText(toolArgs.id, "updating an issue requires --id", ISSUE_UPDATE_HELP);
+  await ensureIssueExists(id, runtime);
   return saveIssue(toolArgs, runtime, ISSUE_UPDATE_HELP);
 }
 
-async function issueToolArgs(parsed, runtime) {
+async function issueToolArgs(parsed: ParsedFlags, runtime: Runtime) {
   const toolArgs = collectKnownArgs(parsed, ISSUE_MUTATION_FIELDS);
   if (parsed.label) toolArgs.labels = parsed.label;
   await applyTextFileFlag(toolArgs, parsed, {
@@ -132,7 +134,7 @@ async function issueToolArgs(parsed, runtime) {
   return toolArgs;
 }
 
-async function saveIssue(toolArgs, runtime, help) {
+async function saveIssue(toolArgs: InputRecord, runtime: Runtime, help: string[]) {
   return renderMutation(runtime, {
     tool: "save_issue",
     args: toolArgs,

@@ -1,19 +1,21 @@
-import { parseFlags, usage } from "../args.ts";
-import { renderToon } from "../format.ts";
+import type { Runtime } from "#axi/types.ts";
+import { optionalText } from "./command-input.ts";
+import { parseFlags, usage } from "#axi/args.ts";
+import { renderToon } from "#axi/format.ts";
 import {
   appendContinuationHelp,
   collectKnownArgs,
   dispatchCommandGroup,
-} from "../lib/cli-helpers.ts";
+} from "#axi/lib/cli-helpers.ts";
 import {
   compactRows,
   fieldHint,
   paginationInfo,
   parseFields,
   selectFields,
-} from "../lib/linear-format.ts";
-import { asArray, callAvailableTool, extractData } from "../lib/mcp-tools.ts";
-import { applyRepoProjectDefault } from "../lib/repo-project.ts";
+} from "#axi/lib/linear-format.ts";
+import { asArray, callAvailableTool, extractData } from "#axi/lib/mcp-tools.ts";
+import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { groupHelp, listAliasHelp } from "./help.ts";
 import { viewResourceCommand } from "./resource-view.ts";
 import {
@@ -26,7 +28,7 @@ import {
   pluralName,
 } from "./shared.ts";
 
-const EMPTY_LIST_HINTS = {
+const EMPTY_LIST_HINTS: Record<string, readonly string[] | undefined> = {
   issues: [
     'Run `linear-axi issues create --title "..." --team "<team>"` to create an issue',
     "Run `linear-axi issues list --state done` to see done issues",
@@ -37,7 +39,7 @@ const EMPTY_LIST_HINTS = {
   ],
 };
 
-export async function listResourceCommand(alias, args, runtime) {
+export async function listResourceCommand(alias: string, args: string[], runtime: Runtime) {
   const publicName = pluralName(alias);
   return dispatchCommandGroup(args, {
     name: publicName,
@@ -52,9 +54,10 @@ export async function listResourceCommand(alias, args, runtime) {
   });
 }
 
-export async function aliasListCommand(alias, args, runtime) {
+export async function aliasListCommand(alias: string, args: string[], runtime: Runtime) {
   const publicName = pluralName(alias);
   const toolNames = LIST_TOOL_ALIASES[alias];
+  if (!toolNames) throw usage(`unknown resource: ${alias}`);
   const parsed = parseFlags(args, {
     boolean: ["help", ...LIST_BOOLEAN_FLAGS],
     example: `${publicName} list --limit ${DEFAULT_LIMIT}`,
@@ -88,10 +91,11 @@ export async function aliasListCommand(alias, args, runtime) {
   const result = await callAvailableTool(runtime, toolNames, toolArgs);
   const data = extractData(result);
   const dataRows = asArray(data);
+  const fields = optionalText(parsed.fields);
   const rows = parsed.full
     ? data
-    : parsed.fields
-      ? selectFields(dataRows, parseFields(parsed.fields))
+    : fields
+      ? selectFields(dataRows, parseFields(fields))
       : compactRows(alias, data);
   const rowCount = dataRows.length;
   const page = paginationInfo(data, rowCount);
@@ -111,7 +115,7 @@ export async function aliasListCommand(alias, args, runtime) {
   });
 }
 
-function listHints(publicName, rowCount) {
+function listHints(publicName: string, rowCount: number) {
   if (rowCount > 0)
     return [
       `Run \`linear-axi ${publicName} list --fields ${fieldHint(publicName)}\` to choose fields`,

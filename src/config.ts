@@ -38,7 +38,7 @@ export function parseDotEnv(text: string): NodeJS.ProcessEnv {
   return values;
 }
 
-export async function resolveMcpUrl(env) {
+export async function resolveMcpUrl(env: NodeJS.ProcessEnv): Promise<string> {
   if (env.LINEAR_AXI_MCP_URL) {
     return env.LINEAR_AXI_MCP_URL;
   }
@@ -52,7 +52,7 @@ export async function resolveMcpUrl(env) {
   }
 }
 
-export function extractLinearMcpUrl(text) {
+export function extractLinearMcpUrl(text: string): string | null {
   let inLinearTable = false;
 
   for (const line of text.split(/\r?\n/)) {
@@ -70,7 +70,7 @@ export function extractLinearMcpUrl(text) {
   return null;
 }
 
-export function collapseHome(path) {
+export function collapseHome(path: string): string {
   const home = homedir();
   if (path === home) return "~";
   if (path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`;

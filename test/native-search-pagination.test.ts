@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LinearGraphqlClient } from "../src/graphql.ts";
+import { LinearGraphqlClient } from "#axi/graphql.ts";
+import { fixtureGraphqlRequest, type FixtureGraphqlRequest } from "./fixtures/graphql-request.ts";
 
 const input = { kind: "issues" as const, term: "scope", workspace: "example", limit: 2 };
 const issue = {
@@ -31,15 +32,17 @@ function page(
     },
   };
 }
+type IssuePageFixture = Omit<ReturnType<typeof page>, "candidates"> &
+  Partial<Pick<ReturnType<typeof page>, "candidates">>;
+
 function client(
-  response: object | ((request: { variables: { after: string | null } }) => object),
-  requests: any[] = [],
+  response: IssuePageFixture | ((request: FixtureGraphqlRequest) => IssuePageFixture),
+  requests: FixtureGraphqlRequest[] = [],
 ) {
   return new LinearGraphqlClient({
-    tokenProvider: { getToken: async () => "fixture", clearCache: async () => {} } as any,
+    tokenProvider: { getToken: async () => "fixture", clearCache: async () => {} },
     fetchImpl: async (_url, init) => {
-      assert.ok(init?.body);
-      const request = JSON.parse(init.body as string);
+      const request = fixtureGraphqlRequest(init);
       requests.push(request);
       const data = typeof response === "function" ? response(request) : response;
       return new Response(JSON.stringify({ data }));
@@ -52,8 +55,8 @@ for (const scope of [
   { teamId: "team-id" },
   { projectId: "project-id", teamId: "team-id" },
 ]) {
-  test(`empty issue windows keep a verified continuation for ${Object.keys(scope).join(" and ")}`, async () => {
-    const requests: any[] = [];
+  void test(`empty issue windows keep a verified continuation for ${Object.keys(scope).join(" and ")}`, async () => {
+    const requests: FixtureGraphqlRequest[] = [];
     const result = await client(
       page([], [{ id: "outside-one" }, { id: "outside-two" }]),
       requests,
@@ -73,26 +76,30 @@ for (const scope of [
   });
 }
 
-test("project pagination crosses an empty window without skipping later matches", async () => {
+void test("project pagination crosses an empty window without skipping later matches", async () => {
   const later = {
     ...issue,
     id: "issue-two",
     identifier: "ENG-13",
     url: "https://linear.app/example/issue/ENG-13/later-match",
   };
-  const requests: any[] = [];
+  const requests: FixtureGraphqlRequest[] = [];
   const search = client(({ variables }) => {
     switch (variables.after) {
-      case null:
+      case null: {
         return page([issue], [{ id: "outside-one" }, { id: "outside-two" }], true, "first-end");
-      case "issue-one":
+      }
+      case "issue-one": {
         return page([], [{ id: "outside-two" }, { id: "outside-three" }], true, "middle-end");
-      case "middle-end":
+      }
+      case "middle-end": {
         return page([later], [{ id: later.id }], false, later.id);
-      default:
+      }
+      default: {
         assert.fail(
           "Search did not preserve the matching cursor or the verified empty-window cursor",
         );
+      }
     }
   }, requests);
   const ids: string[] = [];
@@ -114,7 +121,7 @@ test("project pagination crosses an empty window without skipping later matches"
   );
 });
 
-test("a candidate window cannot replace a broken cursor on a non-empty scoped page", async () => {
+void test("a candidate window cannot replace a broken cursor on a non-empty scoped page", async () => {
   const valid = page([issue], [{ id: "outside-one" }]);
   for (const cursor of [null, "", "previous", "bad\ncursor"]) {
     await assert.rejects(
@@ -127,7 +134,7 @@ test("a candidate window cannot replace a broken cursor on a non-empty scoped pa
     );
   }
 });
-test("an empty final project page is a successful end, not a missing cursor", async () => {
+void test("an empty final project page is a successful end, not a missing cursor", async () => {
   const result = await client(page([], [], false, null)).searchObjects({
     ...input,
     projectId: "project-id",
@@ -138,7 +145,7 @@ test("an empty final project page is a successful end, not a missing cursor", as
   assert.equal(result.cursor, undefined);
 });
 
-test("empty project candidate windows reject malformed progress and foreign results", async () => {
+void test("empty project candidate windows reject malformed progress and foreign results", async () => {
   const valid = page([], [{ id: "outside-one" }]);
   for (const candidates of [
     undefined,

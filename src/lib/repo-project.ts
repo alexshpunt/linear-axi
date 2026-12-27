@@ -1,12 +1,12 @@
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { usage } from "../args.ts";
+import { usage } from "#axi/args.ts";
+import { asArrayOfUnknown, asRecord, type InputRecord, type Runtime } from "#axi/types.ts";
 import { formatCommandArg } from "./cli-helpers.ts";
 import { asArray, extractData, hasTool } from "./mcp-tools.ts";
 import { projectMatches } from "./project-match.ts";
-import type { InputRecord, Runtime } from "../types.ts";
 
-interface RepoProject {
+export interface RepoProject {
   project: string;
   workspace?: string;
 }
@@ -22,7 +22,7 @@ export async function applyRepoProjectDefault(
   toolArgs: InputRecord,
   runtime: Runtime,
   options: ProjectOptions = {},
-) {
+): Promise<void> {
   const { allProjects = false, allProjectsCommand, command, requireProject = false } = options;
 
   if (allProjects && toolArgs.project !== undefined) {
@@ -51,11 +51,21 @@ export async function applyRepoProjectDefault(
   }
 }
 
+export function validateRepoProject(
+  repoProject: RepoProject,
+  runtime: Runtime,
+  options?: Pick<ProjectOptions, "command">,
+): Promise<RepoProject>;
+export function validateRepoProject(
+  repoProject: RepoProject | null,
+  runtime: Runtime,
+  options?: Pick<ProjectOptions, "command">,
+): Promise<RepoProject | null>;
 export async function validateRepoProject(
   repoProject: RepoProject | null,
   runtime: Runtime,
   options: Pick<ProjectOptions, "command"> = {},
-) {
+): Promise<RepoProject | null> {
   if (!repoProject) return null;
   if (!(await canValidateProjects(runtime))) return repoProject;
 
@@ -78,7 +88,7 @@ export async function validateRepoProject(
   };
 }
 
-async function getValidatingProject(project, runtime) {
+async function getValidatingProject(project: string, runtime: Runtime): Promise<unknown> {
   if (await hasTool(runtime, "get_project")) {
     const detailed = await runtime.client.callTool("get_project", { query: project });
     const data = extractData(detailed);
@@ -95,19 +105,19 @@ async function getValidatingProject(project, runtime) {
   );
 }
 
-export function projectFileValue(repoProject) {
+export function projectFileValue(repoProject: RepoProject): RepoProject {
   return repoProject.workspace
     ? { workspace: repoProject.workspace, project: repoProject.project }
     : { project: repoProject.project };
 }
 
-export async function readRepoProject(cwd) {
+export async function readRepoProject(cwd: string): Promise<RepoProject | null> {
   const repo = await findGitRoot(cwd);
   if (!repo) return null;
   return readProjectFile(join(repo, ".linear-project"));
 }
 
-function uninitializedProjectHelp(command, allProjectsCommand) {
+function uninitializedProjectHelp(command?: string, allProjectsCommand?: string): string[] {
   return [
     'Run `linear-axi init --project "<project>"` to bind this repo',
     ...(command ? [`Run \`${command} --project "<project>"\` to choose a project once`] : []),
@@ -116,8 +126,8 @@ function uninitializedProjectHelp(command, allProjectsCommand) {
   ];
 }
 
-export async function readProjectFile(path) {
-  let text;
+export async function readProjectFile(path: string): Promise<RepoProject | null> {
+  let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch {
@@ -126,13 +136,9 @@ export async function readProjectFile(path) {
   const trimmed = text.trim();
   if (!trimmed) return null;
   try {
-    const parsed = JSON.parse(trimmed);
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      typeof parsed.project === "string" &&
-      parsed.project.trim()
-    ) {
+    const value: unknown = JSON.parse(trimmed);
+    const parsed = asRecord(value);
+    if (typeof parsed?.project === "string" && parsed.project.trim()) {
       const workspace =
         typeof parsed.workspace === "string" && parsed.workspace.trim()
           ? parsed.workspace.trim()
@@ -150,13 +156,13 @@ export async function readProjectFile(path) {
   ]);
 }
 
-async function canValidateProjects(runtime) {
+async function canValidateProjects(runtime: Runtime): Promise<boolean> {
   if (typeof runtime.client.listTools !== "function") return false;
   const tools = await runtime.client.listTools();
   return tools.some((tool) => tool.name === "get_project" || tool.name === "list_projects");
 }
 
-function invalidRepoProject(project, command?: string, workspace?: string) {
+function invalidRepoProject(project: string, command?: string, workspace?: string) {
   return usage(
     `The saved default Linear project does not exist in the authenticated workspace: ${project}`,
     [
@@ -168,30 +174,31 @@ function invalidRepoProject(project, command?: string, workspace?: string) {
   );
 }
 
-function normalizeWorkspace(value) {
-  return String(value ?? "")
-    .trim()
-    .toLocaleLowerCase();
+function normalizeWorkspace(value: string): string {
+  return value.trim().toLocaleLowerCase();
 }
 
 export function extractWorkspaceName(
-  data: any,
+  data: unknown,
   options: { allowBareName?: boolean } = {},
 ): string | null {
   const { allowBareName = true } = options;
-  if (!data || typeof data !== "object") return null;
+  const record = asRecord(data);
+  if (!record) return null;
   for (const key of ["workspace", "organization"]) {
-    const nested = extractWorkspaceName(data[key]);
+    const nested = extractWorkspaceName(record[key]);
     if (nested) return nested;
   }
-  if (typeof data.url === "string") {
-    const workspace = workspaceFromLinearUrl(data.url);
+  if (typeof record.url === "string") {
+    const workspace = workspaceFromLinearUrl(record.url);
     if (workspace) return workspace;
   }
-  if (allowBareName && typeof data.name === "string" && data.name.trim()) return data.name.trim();
+  if (allowBareName && typeof record.name === "string" && record.name.trim())
+    return record.name.trim();
   for (const key of ["projects", "teams", "nodes", "items", "data"]) {
-    if (!Array.isArray(data[key])) continue;
-    for (const item of data[key]) {
+    const items = asArrayOfUnknown(record[key]);
+    if (!items) continue;
+    for (const item of items) {
       const nested = extractWorkspaceName(item, { allowBareName: false });
       if (nested) return nested;
     }
@@ -199,20 +206,20 @@ export function extractWorkspaceName(
   return null;
 }
 
-export function workspaceFromLinearUrl(url) {
+export function workspaceFromLinearUrl(url: string): string | null {
   try {
     const parsed = new URL(url);
     if (parsed.hostname !== "linear.app") return null;
-    const workspace = parsed.pathname.split("/").filter(Boolean)[0];
+    const workspace = parsed.pathname.split("/").find(Boolean);
     return workspace || null;
   } catch {
     return null;
   }
 }
 
-export async function findGitRoot(cwd) {
+export async function findGitRoot(cwd: string): Promise<string | null> {
   let current = resolve(cwd);
-  while (true) {
+  for (;;) {
     if (await pathExists(join(current, ".git"))) return current;
     const parent = dirname(current);
     if (parent === current) return null;
@@ -220,7 +227,7 @@ export async function findGitRoot(cwd) {
   }
 }
 
-async function pathExists(path) {
+async function pathExists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;

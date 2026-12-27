@@ -2,7 +2,6 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { StringEnum } from "@earendil-works/pi-ai";
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -14,6 +13,7 @@ import {
 import { Type } from "typebox";
 
 import { renderToon } from "./format.ts";
+import { StringEnum } from "./string-enum.ts";
 import type { MainContext, Renderable, Runtime } from "./types.ts";
 
 const ACTIONS = [
@@ -56,7 +56,7 @@ function commandArgs(action: (typeof ACTIONS)[number], args: string[]): string[]
 }
 
 export function registerLinearExtension(
-  pi: ExtensionAPI,
+  pi: Pick<ExtensionAPI, "registerTool">,
   // OMP's install-time validator rejects the MCP client's transitive CJS graph; load it on use.
   runtimeFactory: RuntimeFactory = async (context) =>
     (await import("./cli.ts")).makeRuntime(context),
@@ -75,7 +75,7 @@ export function registerLinearExtension(
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       if (signal?.aborted) throw new Error("Linear operation cancelled");
 
-      const sessionId = ctx.sessionManager?.getSessionId?.();
+      const sessionId = ctx.sessionManager.getSessionId();
       const runtime = await runtimeFactory({
         cwd: ctx.cwd,
         env: {
@@ -91,7 +91,7 @@ export function registerLinearExtension(
       try {
         value = await dispatch(args, runtime);
       } catch (error) {
-        throw new Error((await import("./cli.ts")).formatError(error).output);
+        throw new Error((await import("./cli.ts")).formatError(error).output, { cause: error });
       } finally {
         await runtime.client.close?.();
       }

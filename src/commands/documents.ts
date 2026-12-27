@@ -1,13 +1,15 @@
-import { parseFlags, usage } from "../args.ts";
+import type { InputRecord, ParsedFlags, Runtime } from "#axi/types.ts";
+import { optionalText, requireText } from "./command-input.ts";
+import { parseFlags, usage } from "#axi/args.ts";
 import {
   applyTextFileFlag,
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
   requireValue,
-} from "../lib/cli-helpers.ts";
-import { compactDocumentDetail, compactDocumentMutation } from "../lib/linear-format.ts";
-import { applyRepoProjectDefault } from "../lib/repo-project.ts";
+} from "#axi/lib/cli-helpers.ts";
+import { compactDocumentDetail, compactDocumentMutation } from "#axi/lib/linear-format.ts";
+import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { documentCreateHelp, documentUpdateHelp, documentViewHelp, groupHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
 import { ensureDocumentExists, renderDetailView, renderMutation } from "./shared.ts";
@@ -34,7 +36,7 @@ const DOCUMENT_ID_ON_CREATE_HELP = [
   'Run `linear-axi documents update --id <id> --content "Updated"` to edit an existing document',
 ];
 
-export async function documentCommand(args, runtime) {
+export async function documentCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "documents",
     help: () => groupHelp("documents", ["list", "view", "create", "update"]),
@@ -52,22 +54,22 @@ export async function documentCommand(args, runtime) {
   });
 }
 
-async function viewDocumentCommand(args, runtime) {
+async function viewDocumentCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, { boolean: ["help", "full"], example: "documents view <id>" });
   if (parsed.help) return documentViewHelp();
-  const id = parsed.positionals[0] ?? parsed.id;
+  const id = parsed.positionals[0] ?? optionalText(parsed.id);
   if (!id) throw usage("document id is required", ["Run `linear-axi documents view <id>`"]);
   const detail = await ensureDocumentExists(id, runtime);
   return renderDetailView({
     resource: "document",
     detail,
-    full: parsed.full,
+    full: Boolean(parsed.full),
     compact: (document) => compactDocumentDetail(document, id),
     fullCommand: `linear-axi documents view ${id} --full`,
   });
 }
 
-async function createDocumentCommand(args, runtime) {
+async function createDocumentCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'documents create --title "Spec" --team ENG',
@@ -79,19 +81,23 @@ async function createDocumentCommand(args, runtime) {
   return saveDocument(toolArgs, runtime, ["create_document", "save_document"]);
 }
 
-async function updateDocumentCommand(args, runtime) {
+async function updateDocumentCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'documents update --id <id> --content "Updated"',
   });
   if (parsed.help) return documentUpdateHelp();
   const toolArgs = await documentToolArgs(parsed, runtime);
-  requireValue(toolArgs.id, "updating a document requires --id", DOCUMENT_UPDATE_HELP);
-  await ensureDocumentExists(toolArgs.id, runtime);
+  const id = requireText(toolArgs.id, "updating a document requires --id", DOCUMENT_UPDATE_HELP);
+  await ensureDocumentExists(id, runtime);
   return saveDocument(toolArgs, runtime, ["update_document", "save_document"]);
 }
 
-async function documentToolArgs(parsed, runtime, options: { applyDefaultProject?: boolean } = {}) {
+async function documentToolArgs(
+  parsed: ParsedFlags,
+  runtime: Runtime,
+  options: { applyDefaultProject?: boolean } = {},
+) {
   const toolArgs = collectKnownArgs(parsed, DOCUMENT_MUTATION_FIELDS);
   if (
     options.applyDefaultProject &&
@@ -113,7 +119,7 @@ async function documentToolArgs(parsed, runtime, options: { applyDefaultProject?
   return toolArgs;
 }
 
-async function saveDocument(toolArgs, runtime, toolNames) {
+async function saveDocument(toolArgs: InputRecord, runtime: Runtime, toolNames: readonly string[]) {
   return renderMutation(runtime, {
     toolNames,
     args: toolArgs,

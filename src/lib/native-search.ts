@@ -1,3 +1,5 @@
+import { asArrayOfUnknown, asRecord, type InputRecord } from "#axi/types.ts";
+
 /** Full-text operations exposed by Linear's official GraphQL schema. */
 export type NativeSearchKind = "issues" | "projects" | "documents";
 
@@ -14,6 +16,8 @@ export interface NativeSearchInput {
   projectId?: string;
   /** Canonical parent UUID. Includes direct children only, never descendants. */
   parentId?: string;
+  /** Verified project milestone UUID; requires the selected project. */
+  milestoneId?: string;
   signal?: AbortSignal;
 }
 /** Stable native identities plus server pagination. Totals are server totals before post-filtering. */
@@ -27,11 +31,13 @@ export interface NativeSearchPage {
   totalCount: number;
   postFiltered: boolean;
   parentId?: string;
+  milestoneId?: string;
 }
 
 const FIELDS = {
-  issues: "id identifier title url team { id } project { id } parent { id }",
-  projects: "id name url teams { nodes { id } }",
+  issues:
+    "id identifier title url team { id } project { id } parent { id } projectMilestone { id }",
+  projects: "id name url",
   documents: "id title url project { id } team { id } issue { team { id } project { id } }",
 } satisfies Record<NativeSearchKind, string>;
 
@@ -43,6 +49,10 @@ export function nativeSearchQuery(input: NativeSearchInput): {
   if (
     !Object.hasOwn(FIELDS, input.kind) ||
     !input.term.trim() ||
+    (input.milestoneId !== undefined &&
+      (input.kind !== "issues" ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(input.milestoneId) ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(input.projectId ?? ""))) ||
     !/^[A-Za-z0-9_-]+$/u.test(input.workspace) ||
     (input.parentId !== undefined &&
       (input.kind !== "issues" ||
@@ -67,6 +77,9 @@ export function nativeSearchQuery(input: NativeSearchInput): {
   const filter = {
     ...(input.teamId ? { team: { id: { eq: input.teamId } } } : {}),
     ...(input.projectId ? { project: { id: { eq: input.projectId } } } : {}),
+    ...(input.milestoneId
+      ? { projectMilestone: { id: { eq: input.milestoneId.toLowerCase() } } }
+      : {}),
     ...(input.parentId ? { parent: { id: { eq: input.parentId.toLowerCase() } } } : {}),
   };
   const hardFilter = input.kind === "issues" && Object.keys(filter).length > 0;
@@ -74,7 +87,7 @@ export function nativeSearchQuery(input: NativeSearchInput): {
     query: `query NativeSearch($term: String!, $first: Int!, $after: String, $includeComments: Boolean!, $includeArchived: Boolean!${hardFilter ? ", $filter: IssueFilter" : ""}) {
   organization { urlKey }
   results: ${operation}(term: $term, first: $first, after: $after, includeComments: $includeComments, includeArchived: $includeArchived${hardFilter ? ", filter: $filter" : ""}) {
-    nodes { ${FIELDS[input.kind]} }
+    nodes { ${FIELDS[input.kind]}${input.kind === "projects" && input.teamId ? " teams { nodes { id } }" : ""} }
     pageInfo { hasNextPage endCursor }
     totalCount
   }${
@@ -99,28 +112,33 @@ export function nativeSearchQuery(input: NativeSearchInput): {
   };
 }
 
-function record(value: unknown): Record<string, any> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("LINEAR_INVALID_RESPONSE");
-  return value as Record<string, any>;
+function record(value: unknown): InputRecord {
+  const result = asRecord(value);
+  if (!result) throw new Error("LINEAR_INVALID_RESPONSE");
+  return result;
 }
 function text(value: unknown): string {
   if (typeof value !== "string" || !value) throw new Error("LINEAR_INVALID_RESPONSE");
   return value;
 }
-function scoped(node: Record<string, any>, input: NativeSearchInput): boolean {
-  const projectId = node.project?.id ?? node.issue?.project?.id;
+function scoped(node: InputRecord, input: NativeSearchInput): boolean {
+  const issue = asRecord(node.issue);
+  const projectId = asRecord(node.project)?.id ?? asRecord(issue?.project)?.id;
   const teamIds =
     input.kind === "projects"
-      ? node.teams?.nodes?.map((item) => item.id)
-      : [node.team?.id ?? node.issue?.team?.id];
+      ? asArrayOfUnknown(asRecord(node.teams)?.nodes)?.map((item) => asRecord(item)?.id)
+      : [asRecord(node.team)?.id ?? asRecord(issue?.team)?.id];
+  const milestoneId = asRecord(node.projectMilestone)?.id;
+  const parentId = asRecord(node.parent)?.id;
   return (
     (!input.projectId ||
       (input.kind === "projects" ? node.id === input.projectId : projectId === input.projectId)) &&
-    (!input.teamId || (Array.isArray(teamIds) && teamIds.includes(input.teamId))) &&
+    (!input.teamId || teamIds?.includes(input.teamId) === true) &&
+    (!input.milestoneId ||
+      (typeof milestoneId === "string" &&
+        milestoneId.toLowerCase() === input.milestoneId.toLowerCase())) &&
     (!input.parentId ||
-      (typeof node.parent?.id === "string" &&
-        node.parent.id.toLowerCase() === input.parentId.toLowerCase()))
+      (typeof parentId === "string" && parentId.toLowerCase() === input.parentId.toLowerCase()))
   );
 }
 
@@ -131,9 +149,10 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
   if (workspace !== input.workspace) throw new Error("LINEAR_IDENTITY_MISMATCH");
   const results = record(root.results);
   const info = record(results.pageInfo);
+  const nodes = asArrayOfUnknown(results.nodes);
   if (
-    !Array.isArray(results.nodes) ||
-    results.nodes.length > (input.limit ?? 50) ||
+    !nodes ||
+    nodes.length > (input.limit ?? 50) ||
     typeof info.hasNextPage !== "boolean" ||
     typeof results.totalCount !== "number" ||
     !Number.isFinite(results.totalCount) ||
@@ -145,7 +164,7 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
   let cursor = info.endCursor;
   const useCandidateCursor =
     !!input.parentId ||
-    (filteredIssues && info.hasNextPage && cursor == null && results.nodes.length === 0);
+    (filteredIssues && info.hasNextPage && cursor == null && nodes.length === 0);
   if (
     info.hasNextPage &&
     !useCandidateCursor &&
@@ -158,7 +177,7 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
     throw new Error("LINEAR_INVALID_RESPONSE");
   const postFiltered = !!(input.parentId || input.teamId || input.projectId);
   const items: NativeSearchPage["items"] = [];
-  for (const value of results.nodes) {
+  for (const value of nodes) {
     const node = record(value);
     const id = input.kind === "issues" ? text(node.identifier) : text(node.id);
     const title = text(input.kind === "projects" ? node.name : node.title);
@@ -191,17 +210,18 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
     // for empty pages without a cursor; their matching-page order can differ from candidates.
     const candidates = record(root.candidates);
     const candidateInfo = record(candidates.pageInfo);
+    const candidateNodes = asArrayOfUnknown(candidates.nodes);
     if (
-      !Array.isArray(candidates.nodes) ||
-      candidates.nodes.length > (input.limit ?? 50) ||
+      !candidateNodes ||
+      candidateNodes.length > (input.limit ?? 50) ||
       candidateInfo.hasNextPage !== info.hasNextPage ||
       candidates.totalCount !== results.totalCount
     )
       throw new Error("LINEAR_INVALID_RESPONSE");
-    const ids = new Set(candidates.nodes.map((value) => text(record(value).id)));
+    const ids = new Set(candidateNodes.map((value) => text(record(value).id)));
     if (
-      ids.size !== candidates.nodes.length ||
-      results.nodes.some((value) => !ids.has(text(record(value).id)))
+      ids.size !== candidateNodes.length ||
+      nodes.some((value) => !ids.has(text(record(value).id)))
     )
       throw new Error("LINEAR_INVALID_RESPONSE");
     cursor = candidateInfo.endCursor;
@@ -221,9 +241,10 @@ export function nativeSearchPage(data: unknown, input: NativeSearchInput): Nativ
     workspace,
     items,
     hasMore: info.hasNextPage,
-    ...(info.hasNextPage ? { cursor } : {}),
+    ...(info.hasNextPage && typeof cursor === "string" ? { cursor } : {}),
     totalCount: results.totalCount,
     postFiltered,
     ...(input.parentId ? { parentId: input.parentId.toLowerCase() } : {}),
+    ...(input.milestoneId ? { milestoneId: input.milestoneId.toLowerCase() } : {}),
   };
 }

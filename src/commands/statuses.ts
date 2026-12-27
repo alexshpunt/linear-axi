@@ -1,14 +1,15 @@
-import { parseFlags } from "../args.ts";
-import { renderToon } from "../format.ts";
+import type { Runtime } from "#axi/types.ts";
+import { parseFlags } from "#axi/args.ts";
+import { renderToon } from "#axi/format.ts";
 import {
   appendContinuationHelp,
   collectKnownArgs,
   dispatchCommandGroup,
   formatCommandArg,
   requireTeam,
-} from "../lib/cli-helpers.ts";
-import { compactRows, paginationInfo } from "../lib/linear-format.ts";
-import { asArray, callAvailableTool, extractData } from "../lib/mcp-tools.ts";
+} from "#axi/lib/cli-helpers.ts";
+import { compactRows, paginationInfo } from "#axi/lib/linear-format.ts";
+import { asArray, callAvailableTool, extractData } from "#axi/lib/mcp-tools.ts";
 import { groupHelp, statusListHelp } from "./help.ts";
 
 const STATUS_LIST_FIELDS = [
@@ -30,7 +31,7 @@ const STATUS_CONTINUATION_FLAGS = [
   "full",
 ];
 
-export async function statusCommand(args, runtime) {
+export async function statusCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "statuses",
     help: () => groupHelp("statuses", ["list"]),
@@ -41,7 +42,7 @@ export async function statusCommand(args, runtime) {
   });
 }
 
-async function listStatusesCommand(args, runtime) {
+async function listStatusesCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help", "full", "includeArchived"],
     example: "statuses list --team ENG",

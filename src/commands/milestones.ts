@@ -1,14 +1,16 @@
-import { parseFlags, usage } from "../args.ts";
-import { renderToon } from "../format.ts";
+import type { InputRecord, ParsedFlags, Runtime } from "#axi/types.ts";
+import { optionalText, requireText } from "./command-input.ts";
+import { parseFlags, usage } from "#axi/args.ts";
+import { renderToon } from "#axi/format.ts";
 import {
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
   requireValue,
-} from "../lib/cli-helpers.ts";
-import { compactRows } from "../lib/linear-format.ts";
-import { extractData } from "../lib/mcp-tools.ts";
-import { applyRepoProjectDefault } from "../lib/repo-project.ts";
+} from "#axi/lib/cli-helpers.ts";
+import { compactRows } from "#axi/lib/linear-format.ts";
+import { extractData } from "#axi/lib/mcp-tools.ts";
+import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import {
   groupHelp,
   milestoneCreateHelp,
@@ -30,7 +32,7 @@ const MILESTONE_ID_ON_CREATE_HELP = [
   'Run `linear-axi milestones update --project "<project>" --id <id>` to edit an existing milestone',
 ];
 
-export async function milestoneCommand(args, runtime) {
+export async function milestoneCommand(args: string[], runtime: Runtime) {
   return dispatchCommandGroup(args, {
     name: "milestones",
     help: () => groupHelp("milestones", ["list", "view", "create", "update"]),
@@ -44,7 +46,7 @@ export async function milestoneCommand(args, runtime) {
   });
 }
 
-async function listMilestonesCommand(args, runtime) {
+async function listMilestonesCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help", "full"],
     example: 'milestones list --project "Roadmap"',
@@ -65,13 +67,13 @@ async function listMilestonesCommand(args, runtime) {
   });
 }
 
-async function viewMilestoneCommand(args, runtime) {
+async function viewMilestoneCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'milestones view --project "Roadmap" "Beta"',
   });
   if (parsed.help) return milestoneViewHelp();
-  const query = parsed.positionals[0] ?? parsed.query;
+  const query = parsed.positionals[0] ?? optionalText(parsed.query);
   const toolArgs = await milestoneArgs(parsed, runtime, {
     fields: ["project"],
     applyDefaultProject: true,
@@ -88,7 +90,7 @@ async function viewMilestoneCommand(args, runtime) {
   return renderToon({ milestone: extractData(result) });
 }
 
-async function createMilestoneCommand(args, runtime) {
+async function createMilestoneCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'milestones create --project "Roadmap" --name "Beta"',
@@ -105,20 +107,28 @@ async function createMilestoneCommand(args, runtime) {
   return saveMilestone(toolArgs, runtime);
 }
 
-async function updateMilestoneCommand(args, runtime) {
+async function updateMilestoneCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
     example: 'milestones update --project "Roadmap" --id <id>',
   });
   if (parsed.help) return milestoneUpdateHelp();
   const toolArgs = await milestoneArgs(parsed, runtime, { fields: MILESTONE_MUTATION_FIELDS });
-  requireValue(toolArgs.project, "--project is required", MILESTONE_CREATE_HELP);
-  requireValue(toolArgs.id, "updating a milestone requires --id", MILESTONE_UPDATE_HELP);
-  await ensureMilestoneExists(toolArgs.project, toolArgs.id, runtime);
+  const project = requireText(toolArgs.project, "--project is required", MILESTONE_CREATE_HELP);
+  const id = requireText(toolArgs.id, "updating a milestone requires --id", MILESTONE_UPDATE_HELP);
+  await ensureMilestoneExists(project, id, runtime);
   return saveMilestone(toolArgs, runtime);
 }
 
-async function milestoneArgs(parsed, runtime, options) {
+async function milestoneArgs(
+  parsed: ParsedFlags,
+  runtime: Runtime,
+  options: {
+    fields: readonly string[];
+    applyDefaultProject?: boolean;
+    command?: string;
+  },
+) {
   const toolArgs = collectKnownArgs(parsed, options.fields);
   if (options.applyDefaultProject) {
     await applyRepoProjectDefault(toolArgs, runtime, {
@@ -129,7 +139,7 @@ async function milestoneArgs(parsed, runtime, options) {
   return toolArgs;
 }
 
-async function saveMilestone(toolArgs, runtime) {
+async function saveMilestone(toolArgs: InputRecord, runtime: Runtime) {
   return renderMutation(runtime, {
     tool: "save_milestone",
     args: toolArgs,

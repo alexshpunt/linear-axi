@@ -1,4 +1,8 @@
-import { LinearAppTokenProvider } from "./app-token.ts";
+import { asRecord, asArrayOfUnknown } from "./types.ts";
+import { isConnectionFailure } from "./lib/connection-failure.ts";
+import { rejectRateLimit, type RateLimitObserver } from "./rate-limit.ts";
+import { authorizationHeader, type RefreshableNativeTokenProvider } from "./app-token.ts";
+import { NativeRawGraphqlClient, type RawGraphqlReceipt } from "./native-raw-graphql.ts";
 import {
   NativeWorkflowClient,
   type WorkflowCapability,
@@ -11,7 +15,6 @@ import {
   type NativeChildrenInput,
   type NativeChildrenPage,
 } from "./lib/native-children.ts";
-import type { ResolvedPersona } from "./persona.ts";
 import {
   nativeSearchPage,
   nativeSearchQuery,
@@ -34,6 +37,11 @@ export interface NativeIssueEstimate {
 }
 /** Native App search and optional fixed resource helpers using existing authorization. */
 export interface NativeSearchClient {
+  executeGraphql?(
+    input: unknown,
+    workspace: string,
+    signal?: AbortSignal,
+  ): Promise<RawGraphqlReceipt>;
   searchObjects(input: NativeSearchInput): Promise<NativeSearchPage>;
   listChildren?(input: NativeChildrenInput): Promise<NativeChildrenPage>;
   /** App actor may differ from MCP; implementations must verify workspace and issue correlation. */
@@ -49,46 +57,44 @@ export interface NativeSearchClient {
   ): Promise<WorkflowReceipt>;
 }
 
-export interface GraphqlCommentInput {
-  issueId: string;
-  body: string;
-  persona: ResolvedPersona;
-}
-
-export interface PersonaCommentClient {
-  createComment(input: GraphqlCommentInput): Promise<unknown>;
-}
-
 function estimateRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("LINEAR_INVALID_RESPONSE");
   return value as Record<string, unknown>;
 }
-interface GraphqlResponse {
-  data?: { commentCreate?: { success?: boolean; comment?: unknown } };
-  errors?: Array<{ message?: string }>;
-}
-
-/** Existing App authorization for persona comments, native reads and fixed workflow saves. */
-export class LinearGraphqlClient implements PersonaCommentClient {
+/** Existing App authorization for native reads and fixed workflow saves. */
+export class LinearGraphqlClient {
   private readonly endpoint: string;
-  private readonly tokenProvider: LinearAppTokenProvider;
+  private readonly tokenProvider: RefreshableNativeTokenProvider;
   private readonly fetchImpl: typeof fetch;
   private readonly workflow: NativeWorkflowClient;
+  private readonly raw: NativeRawGraphqlClient;
+  async executeGraphql(
+    input: unknown,
+    workspace: string,
+    signal?: AbortSignal,
+  ): Promise<RawGraphqlReceipt> {
+    return this.raw.execute(input, workspace, signal);
+  }
+  private readonly onRateLimit?: RateLimitObserver;
 
   constructor({
     endpoint = "https://api.linear.app/graphql",
     tokenProvider,
     fetchImpl = fetch,
+    onRateLimit,
   }: {
     endpoint?: string;
-    tokenProvider: LinearAppTokenProvider;
+    tokenProvider: RefreshableNativeTokenProvider;
     fetchImpl?: typeof fetch;
+    onRateLimit?: RateLimitObserver;
   }) {
     this.endpoint = endpoint;
     this.tokenProvider = tokenProvider;
     this.fetchImpl = fetchImpl;
-    this.workflow = new NativeWorkflowClient({ endpoint, tokenProvider, fetchImpl });
+    this.onRateLimit = onRateLimit;
+    this.workflow = new NativeWorkflowClient({ endpoint, tokenProvider, fetchImpl, onRateLimit });
+    this.raw = new NativeRawGraphqlClient({ tokenProvider, fetchImpl, onRateLimit });
   }
 
   /** Publish the local fixed workflow schemas, not untrusted server-defined write operations. */
@@ -166,11 +172,12 @@ export class LinearGraphqlClient implements PersonaCommentClient {
       )
         throw new Error("LINEAR_INVALID_RESPONSE");
       return {
-        id: issue.id as string,
-        identifier: issue.identifier as string,
-        estimate: issue.estimate as number | null,
+        id: issue.id,
+        identifier: issue.identifier,
+        estimate: issue.estimate,
       };
     } catch (error) {
+      if (isConnectionFailure(error)) throw error;
       if (
         error instanceof Error &&
         [
@@ -183,7 +190,7 @@ export class LinearGraphqlClient implements PersonaCommentClient {
         ].includes(error.message)
       )
         throw error;
-      throw new Error("LINEAR_GRAPHQL_FAILED");
+      throw new Error("LINEAR_GRAPHQL_FAILED", { cause: error });
     }
   }
   private async readQuery(
@@ -194,14 +201,15 @@ export class LinearGraphqlClient implements PersonaCommentClient {
       signal?.throwIfAborted();
       let token: string;
       try {
-        token = await this.tokenProvider.getToken(attempt === 1);
-      } catch {
+        token = await authorizationHeader(this.tokenProvider, attempt === 1);
+      } catch (error) {
         signal?.throwIfAborted();
-        throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
+        if (isConnectionFailure(error)) throw error;
+        throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED", { cause: error });
       }
       const response = await this.fetchImpl(this.endpoint, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        headers: { authorization: token, "content-type": "application/json" },
         body: JSON.stringify(request),
         signal,
       });
@@ -212,74 +220,27 @@ export class LinearGraphqlClient implements PersonaCommentClient {
       if (response.status === 401) throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
       if (response.status === 403) throw new Error("LINEAR_PERMISSION_DENIED");
       if (response.status === 429) throw new Error("LINEAR_RATE_LIMITED");
-      if (!response.ok) throw new Error("LINEAR_GRAPHQL_FAILED");
-      let payload: { data?: unknown; errors?: Array<{ extensions?: { code?: string } }> };
+      if (!response.ok && response.status !== 400) throw new Error("LINEAR_GRAPHQL_FAILED");
+      let value: unknown;
       try {
-        payload = await response.json();
+        value = await response.json();
       } catch {
         throw new Error("LINEAR_INVALID_RESPONSE");
       }
-      if (payload.errors?.length) {
-        const codes = payload.errors.map((error) => error.extensions?.code);
-        if (codes.includes("RATELIMITED") || codes.includes("RATE_LIMITED"))
-          throw new Error("LINEAR_RATE_LIMITED");
-        if (codes.includes("FORBIDDEN")) throw new Error("LINEAR_PERMISSION_DENIED");
-        if (codes.includes("UNAUTHENTICATED")) throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
+      const payload = estimateRecord(value);
+      const errors = asArrayOfUnknown(payload.errors);
+      if (payload.errors != null && !errors) throw new Error("LINEAR_INVALID_RESPONSE");
+      if (errors?.length) {
+        const codes = new Set(errors.map((error) => asRecord(asRecord(error)?.extensions)?.code));
+        if (codes.has("RATELIMITED") || codes.has("RATE_LIMITED"))
+          return rejectRateLimit(response.headers, this.onRateLimit);
+        if (codes.has("FORBIDDEN")) throw new Error("LINEAR_PERMISSION_DENIED");
+        if (codes.has("UNAUTHENTICATED")) throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
         throw new Error("LINEAR_GRAPHQL_FAILED");
       }
+      if (!response.ok) throw new Error("LINEAR_GRAPHQL_FAILED");
       return payload.data;
     }
     throw new Error("LINEAR_GRAPHQL_AUTH_REQUIRED");
-  }
-
-  async createComment(input: GraphqlCommentInput): Promise<unknown> {
-    return this.request(input, false);
-  }
-
-  private async request(input: GraphqlCommentInput, retried: boolean): Promise<unknown> {
-    const token = await this.tokenProvider.getToken(retried);
-    const response = await this.fetchImpl(this.endpoint, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        query: `mutation CommentCreate($input: CommentCreateInput!) {
-  commentCreate(input: $input) {
-    success
-    comment {
-      id
-      body
-      createdAt
-      updatedAt
-      url
-      user { name }
-    }
-  }
-}`,
-        variables: {
-          input: {
-            issueId: input.issueId,
-            body: input.body,
-            createAsUser: input.persona.displayName,
-            displayIconUrl: input.persona.displayIconUrl,
-          },
-        },
-      }),
-    });
-
-    if (response.status === 401 && !retried) {
-      await this.tokenProvider.clearCache();
-      return this.request(input, true);
-    }
-    if (!response.ok) throw new Error(`Linear GraphQL request failed (${response.status})`);
-
-    const payload = (await response.json()) as GraphqlResponse;
-    const error = payload.errors?.find((entry) => entry.message)?.message;
-    if (error) throw new Error(error);
-    const result = payload.data?.commentCreate;
-    if (!result?.success || !result.comment) throw new Error("Linear comment creation failed");
-    return result.comment;
   }
 }

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { run } from "../src/cli.ts";
-import type { Runtime } from "../src/types.ts";
+import { run } from "#axi/cli.ts";
+import type { Runtime } from "#axi/types.ts";
 
-test("asset CLI forwards only explicit upload fields and retains partial effects", async () => {
+void test("asset CLI forwards only explicit upload fields and retains partial effects", async () => {
   const calls: unknown[] = [];
   const runtime: Runtime = {
     cwd: process.cwd(),

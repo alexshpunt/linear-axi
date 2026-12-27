@@ -1,17 +1,37 @@
 import { createServer } from "node:http";
-import { parseFlags, usage } from "../args.ts";
-import { renderToon } from "../format.ts";
-import { dispatchCommandGroup, parseFiniteNumber } from "../lib/cli-helpers.ts";
-import { authFinishHelp, authLoginHelp, authLogoutHelp, groupHelp } from "./help.ts";
+import { parseFlags, usage } from "#axi/args.ts";
+import { renderToon } from "#axi/format.ts";
+import { dispatchCommandGroup, parseFiniteNumber } from "#axi/lib/cli-helpers.ts";
+import {
+  authFinishHelp,
+  authLoginHelp,
+  authLogoutHelp,
+  groupHelp,
+  managedAuthHelp,
+} from "./help.ts";
+import { managedAuthCommand } from "./managed-auth.ts";
+import type { McpClientLike, ParsedFlags } from "#axi/types.ts";
 
-export async function authCommand(args, runtime) {
+type AuthRuntime = Parameters<typeof managedAuthCommand>[1] & { client?: McpClientLike };
+type LegacyAuthRuntime = AuthRuntime & { client: McpClientLike };
+
+export async function authCommand(args: string[], runtime: AuthRuntime) {
+  if (runtime.connection || args.includes("--json")) {
+    if (!args.length || args.includes("--help") || args.includes("-h")) return managedAuthHelp();
+    const output = await managedAuthCommand(args, runtime);
+    if (args.includes("--json")) return output;
+    const event: unknown = JSON.parse(output);
+    return renderToon(event);
+  }
+  if (!runtime.client) throw usage("Legacy MCP authorization client is unavailable", []);
+  const legacy: LegacyAuthRuntime = { ...runtime, client: runtime.client };
   return dispatchCommandGroup(args, {
     name: "auth",
     help: () => groupHelp("auth", ["login", "finish", "logout"]),
     handlers: {
-      login: (rest) => loginCommand(rest, runtime),
-      finish: (rest) => finishCommand(rest, runtime),
-      logout: (rest) => logoutCommand(rest, runtime),
+      login: (rest: string[]) => loginCommand(rest, legacy),
+      finish: (rest: string[]) => finishCommand(rest, legacy),
+      logout: (rest: string[]) => logoutCommand(rest, legacy),
     },
     unknownHelp: [
       "Run `linear-axi auth login`",
@@ -21,7 +41,7 @@ export async function authCommand(args, runtime) {
   });
 }
 
-async function loginCommand(args, runtime) {
+async function loginCommand(args: string[], runtime: LegacyAuthRuntime) {
   const parsed = parseFlags(args, { boolean: ["help", "manual"], example: "auth login" });
   if (parsed.help) return authLoginHelp();
   try {
@@ -44,18 +64,25 @@ async function loginCommand(args, runtime) {
   }
 }
 
-async function finishCommand(args, runtime) {
+async function finishCommand(args: string[], runtime: LegacyAuthRuntime) {
   const parsed = parseFlags(args, { boolean: ["help"], example: "auth finish --code <code>" });
   if (parsed.help) return authFinishHelp();
-  if (!parsed.code)
+  const { code } = parsed;
+  if (typeof code !== "string" || !code)
     throw usage("--code is required", ["Run `linear-axi auth finish --code <code>`"]);
-  await runtime.client.finishAuth(parsed.code);
+  if (!runtime.client.finishAuth) throw usage("Legacy OAuth completion is unavailable", []);
+  await runtime.client.finishAuth(code);
   return renderToon({ auth: "Linear MCP OAuth authorized" });
 }
 
-async function logoutCommand(args, runtime) {
+async function logoutCommand(args: string[], runtime: LegacyAuthRuntime) {
   const parsed = parseFlags(args, { boolean: ["help"], example: "auth logout" });
   if (parsed.help) return authLogoutHelp();
+  if (runtime.connection) {
+    const status = await runtime.connection.logout();
+    return renderToon({ auth: "Linear connection signed out locally", ...status });
+  }
+  if (!runtime.client.logoutAuth) throw usage("Legacy OAuth logout is unavailable", []);
   const result = await runtime.client.logoutAuth();
   const auth = result.removed
     ? "Linear MCP OAuth credentials cleared"
@@ -68,7 +95,11 @@ async function logoutCommand(args, runtime) {
   });
 }
 
-async function completeLoginWithCallback(authorizationUrl, runtime, parsed) {
+async function completeLoginWithCallback(
+  authorizationUrl: string,
+  runtime: LegacyAuthRuntime,
+  parsed: ParsedFlags,
+) {
   const timeoutMs = parseFiniteNumber("timeout", parsed.timeout ?? 300000);
   const callbackUrl = new URL("http://127.0.0.1:14566/oauth/callback");
   const expectedState = new URL(authorizationUrl).searchParams.get("state");
@@ -79,7 +110,7 @@ async function completeLoginWithCallback(authorizationUrl, runtime, parsed) {
   }
   const server = await startOAuthCallbackServer(callbackUrl, timeoutMs, expectedState);
 
-  runtime.stdout?.write?.(
+  runtime.stdout?.write(
     renderToon({
       auth: "Linear MCP OAuth authorization required",
       url: authorizationUrl,
@@ -93,6 +124,7 @@ async function completeLoginWithCallback(authorizationUrl, runtime, parsed) {
 
   try {
     const code = await server.code;
+    if (!runtime.client.finishAuth) throw usage("Legacy OAuth completion is unavailable", []);
     await runtime.client.finishAuth(code);
     return renderToon({ auth: "Linear MCP OAuth authorized" });
   } finally {
@@ -100,21 +132,24 @@ async function completeLoginWithCallback(authorizationUrl, runtime, parsed) {
   }
 }
 
-async function startOAuthCallbackServer(callbackUrl, timeoutMs, expectedState) {
+async function startOAuthCallbackServer(
+  callbackUrl: URL,
+  timeoutMs: number,
+  expectedState: string,
+) {
   if (callbackUrl.hostname !== "127.0.0.1" && callbackUrl.hostname !== "localhost") {
     throw usage("OAuth callback must use localhost or 127.0.0.1", [
       "Run `linear-axi auth login --manual`",
     ]);
   }
 
-  let timeout;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
-  let resolveCode;
-  let rejectCode;
-  const code = new Promise<string>((resolve, reject) => {
-    resolveCode = resolve;
-    rejectCode = reject;
-  });
+  const {
+    promise: code,
+    resolve: resolveCode,
+    reject: rejectCode,
+  } = Promise.withResolvers<string>();
 
   const server = createServer((request, response) => {
     const requestUrl = new URL(request.url ?? "/", callbackUrl.origin);
@@ -155,7 +190,7 @@ async function startOAuthCallbackServer(callbackUrl, timeoutMs, expectedState) {
     settled = true;
     clearTimeout(timeout);
     if (error) rejectCode(error);
-    else resolveCode(authCode as string);
+    else if (authCode !== undefined) resolveCode(authCode);
   }
 
   await new Promise<void>((resolve, reject) => {

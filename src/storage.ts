@@ -1,8 +1,17 @@
+import { asRecord, asArrayOfUnknown, isUnknownArray, type InputRecord } from "./types.ts";
+import { isConnectionFailure } from "./lib/connection-failure.ts";
 import { constants } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import type { LinearAppTokenProvider } from "./app-token.ts";
+import { authorizationHeader, type NativeTokenProvider } from "./app-token.ts";
+import {
+  LinearRateLimitError,
+  rateLimitInfoFromError,
+  rejectRateLimit,
+  type RateLimitInfo,
+  type RateLimitObserver,
+} from "./rate-limit.ts";
 
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 type Effect = "applied" | "not-applied" | "unknown";
@@ -23,7 +32,8 @@ export interface UploadReceipt {
   sha256: string;
   assetUrl?: string;
   error?: string;
-  attachment?: { effect: Effect; id?: string; url?: string; error?: string };
+  rateLimit?: string;
+  attachment?: { effect: Effect; id?: string; url?: string; error?: string; rateLimit?: string };
 }
 export interface StorageClient {
   upload(input: UploadInput): Promise<UploadReceipt>;
@@ -37,16 +47,18 @@ export interface StorageClient {
 class StorageFailure extends Error {
   readonly code: string;
   readonly effect: Effect;
-  constructor(code: string, effect: Effect = "not-applied") {
+  readonly rateLimit?: RateLimitInfo;
+  constructor(code: string, effect: Effect = "not-applied", rateLimit?: RateLimitInfo) {
     super(code);
     this.code = code;
     this.effect = effect;
+    if (rateLimit) this.rateLimit = Object.freeze(rateLimit);
   }
 }
-function object(value: unknown): Record<string, any> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new StorageFailure("LINEAR_INVALID_RESPONSE");
-  return value as Record<string, any>;
+function object(value: unknown): InputRecord {
+  const record = asRecord(value);
+  if (!record) throw new StorageFailure("LINEAR_INVALID_RESPONSE");
+  return record;
 }
 function text(value: unknown): string {
   if (typeof value !== "string" || !value) throw new StorageFailure("LINEAR_INVALID_RESPONSE");
@@ -79,16 +91,30 @@ function checkedWorkspace(workspace: string): void {
 function hash(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
-function failure(error: unknown, fallback: string): { error: string; effect: Effect } {
-  return error instanceof StorageFailure
-    ? { error: error.code, effect: error.effect }
-    : { error: fallback, effect: "unknown" };
+function knownFailure(error: unknown, effect: Effect): StorageFailure | undefined {
+  if (error instanceof StorageFailure) return error;
+  if (error instanceof LinearRateLimitError || isConnectionFailure(error))
+    return new StorageFailure(error.message, effect, rateLimitInfoFromError(error));
+  return undefined;
+}
+function failure(
+  error: unknown,
+  fallback: string,
+): { error: string; effect: Effect; rateLimit?: string } {
+  const known = knownFailure(error, "unknown");
+  const rateLimit = rateLimitInfoFromError(known);
+  return {
+    error: known?.code ?? fallback,
+    effect: known?.effect ?? "unknown",
+    ...(rateLimit ? { rateLimit: JSON.stringify(rateLimit) } : {}),
+  };
 }
 
 interface StorageOptions {
-  tokenProvider: LinearAppTokenProvider;
+  tokenProvider: NativeTokenProvider;
   endpoint?: string;
   fetchImpl?: typeof fetch;
+  onRateLimit?: RateLimitObserver;
 }
 /** Native storage operations reuse the existing app provider without requesting new scopes. */
 export class LinearStorageClient implements StorageClient {
@@ -96,18 +122,39 @@ export class LinearStorageClient implements StorageClient {
   constructor(options: StorageOptions) {
     this.options = options;
   }
+  private async rateLimited(response: Response, effect: Effect, observe = true): Promise<never> {
+    try {
+      return await rejectRateLimit(
+        response.headers,
+        observe ? this.options.onRateLimit : undefined,
+      );
+    } catch (error) {
+      const outcome =
+        knownFailure(error, effect) ?? new StorageFailure("LINEAR_GRAPHQL_FAILED", effect);
+      try {
+        if (!response.bodyUsed) await response.body?.cancel();
+      } catch {
+        Object.defineProperty(outcome, "cause", {
+          value: new Error("LINEAR_RESPONSE_CLEANUP_FAILED"),
+        });
+      }
+      throw outcome;
+    }
+  }
   private async request(
     query: string,
     variables: Record<string, unknown>,
     signal?: AbortSignal,
     mutation = false,
-  ): Promise<Record<string, any>> {
+  ): Promise<InputRecord> {
     signal?.throwIfAborted();
     let token: string;
     try {
-      token = await this.options.tokenProvider.getToken();
-    } catch {
-      throw new StorageFailure("LINEAR_GRAPHQL_AUTH_REQUIRED");
+      token = await authorizationHeader(this.options.tokenProvider, false, "storage");
+    } catch (error) {
+      throw new StorageFailure(
+        isConnectionFailure(error) ? error.message : "LINEAR_GRAPHQL_AUTH_REQUIRED",
+      );
     }
     let response: Response;
     try {
@@ -115,29 +162,33 @@ export class LinearStorageClient implements StorageClient {
         this.options.endpoint ?? "https://api.linear.app/graphql",
         {
           method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          headers: { authorization: token, "content-type": "application/json" },
           body: JSON.stringify({ query, variables }),
           signal,
           redirect: "error",
         },
       );
-    } catch {
-      throw new StorageFailure("LINEAR_GRAPHQL_FAILED", mutation ? "unknown" : "not-applied");
+    } catch (error) {
+      const effect = mutation ? "unknown" : "not-applied";
+      throw knownFailure(error, effect) ?? new StorageFailure("LINEAR_GRAPHQL_FAILED", effect);
     }
     if (response.status === 401) throw new StorageFailure("LINEAR_GRAPHQL_AUTH_REQUIRED");
     if (response.status === 403) throw new StorageFailure("LINEAR_PERMISSION_DENIED");
-    if (response.status === 429) throw new StorageFailure("LINEAR_RATE_LIMITED");
+    if (response.status === 429) return this.rateLimited(response, "not-applied");
     try {
       const payload = object(await response.json());
-      if (Array.isArray(payload.errors) && payload.errors.length) {
-        const codes = payload.errors.map((error) => error?.extensions?.code);
-        const code = codes.includes("FORBIDDEN")
+      const errors = asArrayOfUnknown(payload.errors);
+      if (errors?.length) {
+        const codes = new Set(errors.map((error) => asRecord(asRecord(error)?.extensions)?.code));
+        const code = codes.has("FORBIDDEN")
           ? "LINEAR_PERMISSION_DENIED"
-          : codes.includes("UNAUTHENTICATED")
+          : codes.has("UNAUTHENTICATED")
             ? "LINEAR_GRAPHQL_AUTH_REQUIRED"
-            : codes.includes("RATELIMITED")
+            : codes.has("RATELIMITED") || codes.has("RATE_LIMITED")
               ? "LINEAR_RATE_LIMITED"
               : "LINEAR_GRAPHQL_FAILED";
+        if (code === "LINEAR_RATE_LIMITED")
+          return await this.rateLimited(response, mutation ? "unknown" : "not-applied");
         throw new StorageFailure(code, mutation ? "unknown" : "not-applied");
       }
       if (!response.ok)
@@ -149,7 +200,8 @@ export class LinearStorageClient implements StorageClient {
           throw new StorageFailure(error.code, "unknown");
         throw error;
       }
-      throw new StorageFailure("LINEAR_INVALID_RESPONSE", mutation ? "unknown" : "not-applied");
+      const effect = mutation ? "unknown" : "not-applied";
+      throw knownFailure(error, effect) ?? new StorageFailure("LINEAR_INVALID_RESPONSE", effect);
     }
   }
   private async verify(
@@ -222,7 +274,7 @@ export class LinearStorageClient implements StorageClient {
         throw new StorageFailure("LINEAR_FILE_UNSUPPORTED_OR_TOO_LARGE");
       const chunks: Buffer[] = [];
       let size = 0;
-      while (true) {
+      for (;;) {
         input.signal?.throwIfAborted();
         const chunk = Buffer.alloc(Math.min(64 * 1024, MAX_ASSET_BYTES - size + 1));
         const result = await handle.read(chunk, 0, chunk.length, size);
@@ -252,7 +304,7 @@ export class LinearStorageClient implements StorageClient {
       size: bytes.length,
       sha256: hash(bytes),
     };
-    let upload: Record<string, any>;
+    let upload: InputRecord;
     try {
       const data = await this.request(
         "mutation Upload($contentType: String!, $filename: String!, $size: Int!) { fileUpload(contentType: $contentType, filename: $filename, size: $size, makePublic: false) { success uploadFile { uploadUrl assetUrl headers { key value } } } }",
@@ -265,7 +317,12 @@ export class LinearStorageClient implements StorageClient {
       upload = object(payload.uploadFile);
       base.assetUrl = privateAssetUrl(text(upload.assetUrl));
     } catch (error) {
-      return { ...base, error: failure(error, "LINEAR_UPLOAD_RESERVATION_FAILED").error };
+      const outcome = failure(error, "LINEAR_UPLOAD_RESERVATION_FAILED");
+      return {
+        ...base,
+        error: outcome.error,
+        ...(outcome.rateLimit ? { rateLimit: outcome.rateLimit } : {}),
+      };
     }
     try {
       const url = new URL(text(upload.uploadUrl));
@@ -278,7 +335,7 @@ export class LinearStorageClient implements StorageClient {
         /^(?:localhost|127\.|\[?::1\]?)/iu.test(url.hostname)
       )
         throw new StorageFailure("LINEAR_INVALID_UPLOAD_URL");
-      if (!Array.isArray(upload.headers)) throw new StorageFailure("LINEAR_INVALID_RESPONSE");
+      if (!isUnknownArray(upload.headers)) throw new StorageFailure("LINEAR_INVALID_RESPONSE");
       const headers = new Headers({
         "Content-Type": contentType,
         "Cache-Control": "public, max-age=31536000",
@@ -294,11 +351,17 @@ export class LinearStorageClient implements StorageClient {
         signal: input.signal,
         redirect: "error",
       });
+      if (response.status === 429) return await this.rateLimited(response, "unknown", false);
       if (!response.ok) throw new StorageFailure("LINEAR_UPLOAD_PUT_FAILED", "unknown");
       base.upload = "applied";
     } catch (error) {
       const outcome = failure(error, "LINEAR_UPLOAD_PUT_FAILED");
-      return { ...base, upload: outcome.effect, error: outcome.error };
+      return {
+        ...base,
+        upload: outcome.effect,
+        error: outcome.error,
+        ...(outcome.rateLimit ? { rateLimit: outcome.rateLimit } : {}),
+      };
     }
     if (!issueId) return base;
     let acknowledged = false;
@@ -323,7 +386,11 @@ export class LinearStorageClient implements StorageClient {
       const outcome = failure(error, "LINEAR_ATTACHMENT_FAILED");
       return {
         ...base,
-        attachment: { effect: acknowledged ? "unknown" : outcome.effect, error: outcome.error },
+        attachment: {
+          effect: acknowledged ? "unknown" : outcome.effect,
+          error: outcome.error,
+          ...(outcome.rateLimit ? { rateLimit: outcome.rateLimit } : {}),
+        },
       };
     }
   }
@@ -345,28 +412,31 @@ export class LinearStorageClient implements StorageClient {
     await this.verify(input.workspace, undefined, input.signal);
     let token: string;
     try {
-      token = await this.options.tokenProvider.getToken();
-    } catch {
-      throw new StorageFailure("LINEAR_GRAPHQL_AUTH_REQUIRED");
+      token = await authorizationHeader(this.options.tokenProvider, false, "storage");
+    } catch (error) {
+      throw new StorageFailure(
+        isConnectionFailure(error) ? error.message : "LINEAR_GRAPHQL_AUTH_REQUIRED",
+      );
     }
     let response: Response;
     try {
       response = await (this.options.fetchImpl ?? fetch)(url, {
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: token },
         signal: input.signal,
         redirect: "error",
       });
-    } catch {
-      throw new StorageFailure("LINEAR_ASSET_READ_FAILED");
+    } catch (error) {
+      throw knownFailure(error, "not-applied") ?? new StorageFailure("LINEAR_ASSET_READ_FAILED");
     }
     if (response.status === 401) throw new StorageFailure("LINEAR_GRAPHQL_AUTH_REQUIRED");
     if (response.status === 403) throw new StorageFailure("LINEAR_PERMISSION_DENIED");
+    if (response.status === 429) return this.rateLimited(response, "not-applied", false);
     if (!response.ok || !response.body) throw new StorageFailure("LINEAR_ASSET_READ_FAILED");
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
-      while (true) {
+      for (;;) {
         input.signal?.throwIfAborted();
         const chunk = await reader.read();
         if (chunk.done) break;
@@ -375,9 +445,9 @@ export class LinearStorageClient implements StorageClient {
         chunks.push(chunk.value);
       }
     } catch (error) {
-      throw new StorageFailure(
-        error instanceof StorageFailure ? error.code : "LINEAR_ASSET_READ_FAILED",
-      );
+      const known = knownFailure(error, "not-applied");
+      if (known) throw known;
+      throw new StorageFailure("LINEAR_ASSET_READ_FAILED");
     } finally {
       await reader.cancel().catch(() => undefined);
     }
