@@ -11,7 +11,7 @@ export async function assetCommand(args: string[], runtime: Runtime): Promise<st
     example: "assets upload --file report.pdf --workspace example",
   });
   if (parsed.help)
-    return "usage: linear-axi assets <upload|download> --workspace <slug> [--file <local-file> --issue ENG-12 --title <title> --content-type <mime>] [--url <private-asset-url> --output <new-local-file>]\ndescription: Upload at most 25 MiB using existing app authorization. Attach only to an explicit issue. Upload/attachment effects are separate; never replay an unknown result. Download refuses non-Linear storage hosts, redirects and output overwrites.\n";
+    return "usage: linear-axi assets <upload|download> --workspace <slug> [--file <local-file> --issue ENG-12 --title <title> --content-type <mime>] [--url <private-asset-url> --output <new-local-file>]\ndescription: Upload a file of at most 25 MiB. Attach only to an explicit issue. Upload/attachment effects are separate; never replay an unknown result. Download refuses non-Linear storage hosts, redirects and output overwrites.\n";
   const [action] = parsed.positionals;
   const { workspace, file, url, output } = parsed;
   const allowed = new Set(
