@@ -6,12 +6,13 @@ import {
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
+  rejectUnknownFlags,
 } from "#axi/lib/cli-helpers.ts";
 import { compactIssueDetail, compactIssueMutation } from "#axi/lib/linear-format.ts";
 import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { groupHelp, issueCreateHelp, issueUpdateHelp, issueViewHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
-import { applyTextEdits, guardCompleteText } from "./text-edit.ts";
+import { applyTextEdits, guardCompleteText, TEXT_EDIT_FLAGS } from "./text-edit.ts";
 import {
   ensureIssueDoesNotExist,
   ensureIssueExists,
@@ -26,13 +27,26 @@ const ISSUE_MUTATION_FIELDS = [
   "description",
   "state",
   "assignee",
+  "delegate",
   "project",
+  "milestone",
   "cycle",
   "parentId",
   "dueDate",
   "estimate",
   "priority",
+  "duplicateOf",
 ];
+const RELATION_FIELDS = ["blocks", "blockedBy", "relatedTo"];
+const RELATION_REMOVAL_FIELDS = ["removeBlocks", "removeBlockedBy", "removeRelatedTo"];
+const ISSUE_CREATE_FLAGS = [
+  "help",
+  "label",
+  "description-file",
+  ...ISSUE_MUTATION_FIELDS,
+  ...RELATION_FIELDS,
+];
+const ISSUE_UPDATE_FLAGS = [...ISSUE_CREATE_FLAGS, ...RELATION_REMOVAL_FIELDS, ...TEXT_EDIT_FLAGS];
 const ISSUE_CREATE_HELP = [
   'Run `linear-axi issues create --title "Title" --team "<team>"`',
   'Run `linear-axi issues list --team "<team>" --query "Title"` to check existing issues',
@@ -91,10 +105,11 @@ async function viewIssueCommand(args: string[], runtime: Runtime) {
 async function createIssueCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
-    array: ["label"],
+    array: ["label", ...RELATION_FIELDS],
     example: 'issues create --title "Bug" --team ENG',
   });
   if (parsed.help) return issueCreateHelp();
+  rejectUnknownFlags(parsed, "issues create", ISSUE_CREATE_FLAGS);
   rejectIdOnCreate("issue", ISSUE_ID_ON_CREATE_HELP, parsed);
   const toolArgs = await issueToolArgs(parsed, runtime);
   await applyRepoProjectDefault(toolArgs, runtime, {
@@ -114,10 +129,11 @@ async function createIssueCommand(args: string[], runtime: Runtime) {
 async function updateIssueCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, {
     boolean: ["help"],
-    array: ["label"],
+    array: ["label", ...RELATION_FIELDS, ...RELATION_REMOVAL_FIELDS],
     example: "issues update --id LIN-123 --state Done",
   });
   if (parsed.help) return issueUpdateHelp();
+  rejectUnknownFlags(parsed, "issues update", ISSUE_UPDATE_FLAGS);
   const toolArgs = await issueToolArgs(parsed, runtime);
   if (!toolArgs.id) await applyRepoProjectDefault(toolArgs, runtime);
   const id = requireText(toolArgs.id, "updating an issue requires --id", ISSUE_UPDATE_HELP);
@@ -128,7 +144,11 @@ async function updateIssueCommand(args: string[], runtime: Runtime) {
 }
 
 async function issueToolArgs(parsed: ParsedFlags, runtime: Runtime) {
-  const toolArgs = collectKnownArgs(parsed, ISSUE_MUTATION_FIELDS);
+  const toolArgs = collectKnownArgs(parsed, [
+    ...ISSUE_MUTATION_FIELDS,
+    ...RELATION_FIELDS,
+    ...RELATION_REMOVAL_FIELDS,
+  ]);
   if (parsed.label) toolArgs.labels = parsed.label;
   await applyTextFileFlag(toolArgs, parsed, {
     flag: "description-file",

@@ -65,6 +65,39 @@ void test("issues: find, read, create and change", async (t) => {
   });
 });
 
+void test("issues: a new issue gets its delegate and its relations", async (t) => {
+  const { ok, find, relations } = await setup(t);
+  const fields = ["--title", "Second", "--team", "ENG", "--project", "Roadmap"];
+  await ok("issues", "create", ...fields, "--delegate", "Fixture", "--blockedBy", "ENG-1");
+  const created = find("issue", "ENG-2");
+  assert.equal(created?.delegateId, "user-1");
+  assert.deepEqual(
+    relations.map(({ type, issueId, relatedIssueId }) => ({ type, issueId, relatedIssueId })),
+    [{ type: "blocks", issueId: ISSUE_ID, relatedIssueId: created?.id }],
+  );
+
+  await ok("issues", "update", "--id", "ENG-2", "--relatedTo", "ENG-1");
+  assert.deepEqual(relations.at(-1)?.type, "related");
+});
+
+void test("a flag that the command does not know is refused and nothing is saved", async (t) => {
+  const { refused, find, store } = await setup(t);
+  const commands = [
+    ["issues", "create", "--title", "Second", "--team", "ENG", "--project", "Roadmap"],
+    ["issues", "update", "--id", "ENG-1", "--title", "Changed"],
+    ["projects", "create", "--name", "Second", "--team", "ENG"],
+    ["projects", "update", "--id", PROJECT_ID, "--name", "Changed"],
+    ["documents", "create", "--title", "Second", "--project", "Roadmap"],
+    ["documents", "update", "--id", DOCUMENT_ID, "--title", "Changed"],
+    ["comments", "create", "--issue", "ENG-1", "--body", "Second"],
+    ["comments", "update", "--id", COMMENT_ID, "--body", "Changed"],
+  ];
+  for (const command of commands)
+    assert.match(await refused(...command, "--asignee", "me"), /unknown flag: --asignee/u);
+  assert.equal(find("issue", "ENG-1")?.title, "Fix login");
+  for (const saved of Object.values(store)) assert.equal(saved.size, 1);
+});
+
 void test("projects: find, read, create and change", async (t) => {
   const { ok, find, store } = await setup(t);
   assert.match(await ok("projects", "list"), /Roadmap/u);

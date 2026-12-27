@@ -6,6 +6,7 @@ import {
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
+  rejectUnknownFlags,
   requireValue,
 } from "#axi/lib/cli-helpers.ts";
 import { compactRows } from "#axi/lib/linear-format.ts";
@@ -96,6 +97,7 @@ async function createMilestoneCommand(args: string[], runtime: Runtime) {
     example: 'milestones create --project "Roadmap" --name "Beta"',
   });
   if (parsed.help) return milestoneCreateHelp();
+  rejectUnknownFlags(parsed, "milestones create", ["help", ...MILESTONE_MUTATION_FIELDS]);
   rejectIdOnCreate("milestone", MILESTONE_ID_ON_CREATE_HELP, parsed);
   const toolArgs = await milestoneArgs(parsed, runtime, {
     fields: MILESTONE_MUTATION_FIELDS,
@@ -113,6 +115,7 @@ async function updateMilestoneCommand(args: string[], runtime: Runtime) {
     example: 'milestones update --project "Roadmap" --id <id>',
   });
   if (parsed.help) return milestoneUpdateHelp();
+  rejectUnknownFlags(parsed, "milestones update", ["help", ...MILESTONE_MUTATION_FIELDS]);
   const toolArgs = await milestoneArgs(parsed, runtime, { fields: MILESTONE_MUTATION_FIELDS });
   const project = requireText(toolArgs.project, "--project is required", MILESTONE_CREATE_HELP);
   const id = requireText(toolArgs.id, "updating a milestone requires --id", MILESTONE_UPDATE_HELP);

@@ -329,9 +329,13 @@ flags:
   --team <team>
   --state <state>
   --assignee <user>
+  --delegate <agent>
   --project <project>
+  --milestone <milestone>
   --cycle <cycle>
   --parentId <issue-id>
+  --blockedBy <issue-id> repeatable; also --blocks and --relatedTo
+  --duplicateOf <issue-id>
   --label <label> repeatable
   --priority <number>
   --estimate <number>
@@ -352,10 +356,15 @@ flags:
   --team <team>
   --state <state>
   --assignee <user>
+  --delegate <agent>
   --project <project>
+  --milestone <milestone>
   --cycle <cycle>
   --parentId <issue-id>
-  --label <label> repeatable
+  --blockedBy <issue-id> repeatable; also --blocks and --relatedTo
+  --duplicateOf <issue-id>
+  --removeBlockedBy <issue-id> repeatable; also --removeBlocks and --removeRelatedTo
+  --label <label> repeatable; replaces the labels
   --priority <number>
   --estimate <number>
   --dueDate <yyyy-mm-dd>

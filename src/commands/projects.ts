@@ -6,11 +6,12 @@ import {
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
+  rejectUnknownFlags,
 } from "#axi/lib/cli-helpers.ts";
 import { compactProjectMutation } from "#axi/lib/linear-format.ts";
 import { groupHelp, projectCreateHelp, projectUpdateHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
-import { applyTextEdits, guardCompleteText } from "./text-edit.ts";
+import { applyTextEdits, guardCompleteText, TEXT_EDIT_FLAGS } from "./text-edit.ts";
 import { viewResourceCommand } from "./resource-view.ts";
 import {
   ensureProjectDoesNotExist,
@@ -32,6 +33,7 @@ const PROJECT_MUTATION_FIELDS = [
   "startDate",
   "targetDate",
 ];
+const PROJECT_CREATE_FLAGS = ["help", "description-file", ...PROJECT_MUTATION_FIELDS];
 const PROJECT_CREATE_HELP = [
   'Run `linear-axi projects create --name "Roadmap" --team "<team>"`',
   "Run `linear-axi teams list --fields id,name,key` to choose a team",
@@ -68,11 +70,17 @@ async function createProjectCommand(args: string[], runtime: Runtime) {
     example: 'projects create --name "Roadmap" --team ENG',
   });
   if (parsed.help) return projectCreateHelp();
+  rejectUnknownFlags(parsed, "projects create", PROJECT_CREATE_FLAGS);
   rejectIdOnCreate("project", PROJECT_ID_ON_CREATE_HELP, parsed);
   const toolArgs = collectKnownArgs(parsed, PROJECT_MUTATION_FIELDS);
   const message = "creating a project requires --name and --team";
   const name = requireText(toolArgs.name, message, PROJECT_CREATE_HELP);
   const team = requireText(toolArgs.team ?? toolArgs.teamId, message, PROJECT_CREATE_HELP);
+  await applyTextFileFlag(toolArgs, parsed, {
+    flag: "description-file",
+    field: "description",
+    cwd: runtime.cwd,
+  });
   await ensureProjectDoesNotExist(name, team, runtime);
   return saveProject(toolArgs, runtime, ["create_project", "save_project"]);
 }
@@ -83,6 +91,7 @@ async function updateProjectCommand(args: string[], runtime: Runtime) {
     example: 'projects update --id <id> --summary "Updated scope"',
   });
   if (parsed.help) return projectUpdateHelp();
+  rejectUnknownFlags(parsed, "projects update", [...PROJECT_CREATE_FLAGS, ...TEXT_EDIT_FLAGS]);
   const toolArgs = collectKnownArgs(parsed, PROJECT_MUTATION_FIELDS);
   const id = requireText(toolArgs.id, "updating a project requires --id", PROJECT_UPDATE_HELP);
   await applyTextFileFlag(toolArgs, parsed, {

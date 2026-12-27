@@ -51,6 +51,21 @@ export function rejectIdOnCreate(resource: string, help: string[], parsed: Parse
   }
 }
 
+/** Refuse a flag that the command would otherwise drop while it reports a successful save. */
+export function rejectUnknownFlags(
+  parsed: ParsedFlags,
+  command: string,
+  known: readonly string[],
+): void {
+  const unknown = Object.keys(parsed).find(
+    (name) => name !== "positionals" && !known.includes(name),
+  );
+  if (unknown !== undefined)
+    throw usage(`unknown flag: --${unknown}`, [
+      `Run \`linear-axi ${command} --help\` to see the flags. Nothing was saved`,
+    ]);
+}
+
 export function requireValue<T>(
   value: T,
   message: string,

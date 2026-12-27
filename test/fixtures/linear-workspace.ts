@@ -49,6 +49,7 @@ export async function linearWorkspace(t: TestContext) {
   };
   const files: Array<{ url: string; bytes: Buffer; authorization?: string }> = [];
   const operations: string[] = [];
+  const relations: Row[] = [];
   const on: {
     /** Runs before the answer to the named operation, as a second user would act. */
     before: Map<string, () => void>;
@@ -67,6 +68,8 @@ export async function linearWorkspace(t: TestContext) {
         url: `https://linear.app/${SLUG}/issue/ENG-${number}/fixture`,
         team,
         state: todo,
+        relations: none,
+        inverseRelations: none,
         labels: none,
         attachments: none,
       },
@@ -126,17 +129,20 @@ export async function linearWorkspace(t: TestContext) {
   };
 
   function references(query: string, variables: Row): Row {
+    const known: Record<string, Row[] | undefined> = {
+      teams: [team],
+      users: [viewer],
+      workflowStates: [todo, done],
+      projects: [...store.project.values()],
+    };
     const found: Row = {};
-    for (const [, alias = "", collection] of query.matchAll(/(r\d+): (\w+)\(/gu)) {
-      const known: Row[] =
-        collection === "teams"
-          ? [team]
-          : collection === "workflowStates"
-            ? [todo, done]
-            : collection === "projects"
-              ? [...store.project.values()]
-              : [];
-      found[alias] = named(known, variables[alias.replace("r", "f")]);
+    for (const [, alias = "", collection = ""] of query.matchAll(/(r\d+): (\w+)\(/gu)) {
+      const filter = variables[alias.replace("r", "f")];
+      if (collection === "issues") {
+        const { eq } = fixtureRecord(fixtureRecord(filter).number);
+        const issue = find("issue", `ENG-${String(eq)}`);
+        found[alias] = connection(issue ? [issue] : []);
+      } else found[alias] = named(known[collection] ?? [], filter);
     }
     return found;
   }
@@ -182,6 +188,10 @@ export async function linearWorkspace(t: TestContext) {
       case "LinearCreate":
       case "LinearChange": {
         const input = fixtureRecord(variables.input);
+        if (mutation === "issueRelationCreate") {
+          relations.push(input);
+          return { [mutation]: { success: true, issueRelation: { id: input.id } } };
+        }
         if (!action || !(kind in store)) return undefined;
         const saved = save(kind as Kind, String(action === "Create" ? input.id : id), input);
         return { [mutation]: { success: true, [kind]: saved } };
@@ -320,5 +330,5 @@ export async function linearWorkspace(t: TestContext) {
       child.once("error", reject);
       child.once("close", (code) => resolve({ code, output }));
     });
-  return { directory, env, files, find, on, operations, root, run, save, store };
+  return { directory, env, files, find, on, operations, relations, root, run, save, store };
 }

@@ -6,13 +6,14 @@ import {
   collectKnownArgs,
   dispatchCommandGroup,
   rejectIdOnCreate,
+  rejectUnknownFlags,
   requireValue,
 } from "#axi/lib/cli-helpers.ts";
 import { compactDocumentDetail, compactDocumentMutation } from "#axi/lib/linear-format.ts";
 import { applyRepoProjectDefault } from "#axi/lib/repo-project.ts";
 import { documentCreateHelp, documentUpdateHelp, documentViewHelp, groupHelp } from "./help.ts";
 import { aliasListCommand } from "./list-resource.ts";
-import { applyTextEdits, guardCompleteText } from "./text-edit.ts";
+import { applyTextEdits, guardCompleteText, TEXT_EDIT_FLAGS } from "./text-edit.ts";
 import { ensureDocumentExists, renderDetailView, renderMutation } from "./shared.ts";
 
 const DOCUMENT_MUTATION_FIELDS = [
@@ -27,6 +28,7 @@ const DOCUMENT_MUTATION_FIELDS = [
   "icon",
   "content",
 ];
+const DOCUMENT_CREATE_FLAGS = ["help", "content-file", ...DOCUMENT_MUTATION_FIELDS];
 const DOCUMENT_CREATE_HELP = ['Run `linear-axi documents create --title "Spec" --team "<team>"`'];
 const DOCUMENT_UPDATE_HELP = [
   'Run `linear-axi documents update --id <id> --content "Updated"`',
@@ -77,6 +79,7 @@ async function createDocumentCommand(args: string[], runtime: Runtime) {
     example: 'documents create --title "Spec" --team ENG',
   });
   if (parsed.help) return documentCreateHelp();
+  rejectUnknownFlags(parsed, "documents create", DOCUMENT_CREATE_FLAGS);
   rejectIdOnCreate("document", DOCUMENT_ID_ON_CREATE_HELP, parsed);
   const toolArgs = await documentToolArgs(parsed, runtime, { applyDefaultProject: true });
   requireValue(toolArgs.title, "creating a document requires --title", DOCUMENT_CREATE_HELP);
@@ -89,6 +92,7 @@ async function updateDocumentCommand(args: string[], runtime: Runtime) {
     example: 'documents update --id <id> --content "Updated"',
   });
   if (parsed.help) return documentUpdateHelp();
+  rejectUnknownFlags(parsed, "documents update", [...DOCUMENT_CREATE_FLAGS, ...TEXT_EDIT_FLAGS]);
   const toolArgs = await documentToolArgs(parsed, runtime);
   const id = requireText(toolArgs.id, "updating a document requires --id", DOCUMENT_UPDATE_HELP);
   const text = { field: "content", view: `linear-axi documents view ${id} --full` } as const;

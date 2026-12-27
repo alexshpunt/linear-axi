@@ -6,6 +6,8 @@ import { readTextFlag } from "#axi/lib/cli-helpers.ts";
 import { valueText } from "#axi/lib/value-text.ts";
 import { asArrayOfUnknown, asRecord, type InputRecord, type ParsedFlags } from "#axi/types.ts";
 
+export const TEXT_EDIT_FLAGS = ["old", "new", "patch-file", "text-version"] as const;
+
 interface TextField {
   /** Input field that holds the complete text. */
   field: "description" | "content";
