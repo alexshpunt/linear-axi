@@ -7,7 +7,7 @@ description: "Operate Linear through the linear-axi CLI - issues, projects, team
 
 Agent ergonomic Linear CLI. Prefer it over raw Linear MCP or API calls for Linear operations.
 
-If `linear-axi` is not installed, ask the user to run `gh release download --repo alexshpunt/linear-axi --pattern linear-axi.tgz --dir /tmp --clobber && npm install -g /tmp/linear-axi.tgz`. It requires Node.js 24 or newer.
+If `linear-axi` is not installed, ask the user to run `npm install -g https://github.com/alexshpunt/linear-axi/releases/latest/download/linear-axi.tgz`. It requires Node.js 24 or newer.
 
 ## Accounts
 

@@ -10,7 +10,7 @@
 - MUST: Use `npm install` or `npm uninstall` to change dependencies; commit both package files.
 - NEVER: Use yarn, pnpm, or bun in this repository.
 - NEVER: Edit `skills/linear-axi/SKILL.md` directly; run `npm run build:skill` after changing `src/skill.ts`.
-- NEVER: Run `npm publish`; the package is private. A tag makes a GitHub release with the packed command.
+- NEVER: Run `npm publish`; the package is not in the npm registry. A tag makes a GitHub release with the packed command.
 - NEVER: Run `npm run demo` without approval; it creates Linear projects, issues, and comments.
 - NEVER: Inspect or log tokens, API keys or the files of saved accounts.
 - NEVER: Force push (`git push --force`, `git push -f`) to shared branches.
