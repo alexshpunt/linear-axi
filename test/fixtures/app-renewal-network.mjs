@@ -7,6 +7,7 @@ globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.origin === origin.origin) return nativeFetch(input, init);
   if (
+    url.origin === "https://uploads.linear.app" ||
     url.href === "https://api.linear.app/graphql" ||
     (url.href === "https://api.linear.app/oauth/token" &&
       process.env.LINEAR_TEST_DEFAULT_TOKEN === "1")

@@ -20,6 +20,7 @@ import {
   asRecord,
   isRecord,
   isUnknownArray,
+  OWN_REFUSAL,
   type InputRecord,
   type ParsedFlags,
   type Runtime,
@@ -179,7 +180,12 @@ export async function renderMutation(runtime: Runtime, options: MutationOptions)
     "toolNames" in options
       ? await callAvailableTool(runtime, options.toolNames, options.args)
       : await runtime.client.callTool(options.tool, options.args);
-  if (result.isError) throw mcpToolFailure("OPERATION", result);
+  if (result.isError) {
+    // Our own sentence says what to change; Linear's words are never shown.
+    const own = result[OWN_REFUSAL];
+    if (own) throw new AxiError("operational", own, options.help);
+    throw mcpToolFailure("OPERATION", result);
+  }
   return renderToon(options.render(mutationData(result, options.help)));
 }
 

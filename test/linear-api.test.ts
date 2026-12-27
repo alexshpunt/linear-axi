@@ -5,6 +5,7 @@ import { applyPatch, v4aDiff } from "#axi/api/patch.ts";
 import { LinearApiTransport } from "#axi/api/transport.ts";
 import { ResourceOperationFailure } from "#axi/lib/resource-failure.ts";
 import type { InputRecord, McpResult } from "#axi/types.ts";
+import { applyV4a } from "./fixtures/v4a.ts";
 
 interface Request {
   name: string;
@@ -854,26 +855,6 @@ void test("a patch on a line with a mention is diffed against the content that h
   const [operation] = sent.input.description as Array<{ value: string }>;
   assert.equal(applyV4a(`See ${tag} today.`, operation.value), `See ${tag} now.`);
 });
-
-/** Applies each hunk where its old lines occur, which must be exactly one place. */
-function applyV4a(current: string, diff: string): string {
-  let lines = current.split("\n");
-  for (const hunk of diff.split("\n@@").slice(1)) {
-    const body = hunk
-      .split("\n")
-      .slice(1)
-      .filter((line) => !line.startsWith("***"));
-    const side = (skip: string) =>
-      body.filter((line) => !line.startsWith(skip)).map((line) => line.slice(1));
-    const before = side("+");
-    const found = lines.flatMap((_line, at) =>
-      before.every((text, offset) => lines[at + offset] === text) ? [at] : [],
-    );
-    assert.equal(found.length, 1, `ambiguous hunk in\n${diff}`);
-    lines = lines.toSpliced(found[0] ?? 0, before.length, ...side("-"));
-  }
-  return lines.join("\n");
-}
 
 void test("the diff reaches the patched text even where lines repeat", () => {
   const block = "## Part\n\n* item\n* item\n";
