@@ -510,10 +510,7 @@ export async function commentCreateFixture(
     environment.LINEAR_AXI_AUTH_EPOCH = selected.epoch;
     await mkdir(join(directory, ".pi"), { recursive: true });
     const shim = join(directory, "axi.mjs");
-    await writeFile(
-      shim,
-      `await import(${JSON.stringify(import.meta.resolve("#axi/bin.ts"))});\n`,
-    );
+    await writeFile(shim, `await import(${JSON.stringify(import.meta.resolve("#axi/bin.ts"))});\n`);
     await writeFile(join(directory, ".pi", "linear.json"), JSON.stringify({ axiPath: shim }));
   } catch (error) {
     await close();

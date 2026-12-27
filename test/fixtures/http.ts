@@ -17,7 +17,10 @@ export function fixtureFormBody(init?: RequestInit): URLSearchParams {
   return new URLSearchParams(fixtureString(body));
 }
 
-export function fixtureCallbackUrl(event: { url?: unknown; redirectUri?: unknown }, code: string): URL {
+export function fixtureCallbackUrl(
+  event: { url?: unknown; redirectUri?: unknown },
+  code: string,
+): URL {
   const target = new URL(fixtureString(event.redirectUri));
   const authorization = new URL(fixtureString(event.url));
   target.searchParams.set("state", fixtureString(authorization.searchParams.get("state")));
