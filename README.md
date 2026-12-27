@@ -77,7 +77,7 @@ linear-axi cycles list --team ENG --type current
 
 ### Change a saved text
 
-A change of a description or a document never overwrites the edit of another person or agent.
+A change of the description of an issue or a project, or of a document, never overwrites the edit of another person or agent. The description of a milestone and the text of a comment have no such check.
 
 ```sh
 linear-axi issues update --id ENG-123 --old "- [ ] Tests" --new "- [x] Tests"
@@ -141,7 +141,7 @@ A mutation is never sent again automatically. When its result is unknown, read t
 
 ### Rate limits
 
-When Linear answers with a rate limit, all `linear-axi` processes of the same user stop their requests until the cooldown ends. The error tells how long to wait.
+When Linear answers with a rate limit, all `linear-axi` processes that use the same saved account stop their requests until the cooldown ends. The error tells how long to wait.
 
 ## Configuration
 

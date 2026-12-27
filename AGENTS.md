@@ -103,7 +103,7 @@ package.json            # Scripts and package metadata
 ## Env
 
 - Node.js: `>=24` from `package.json`; CI uses Node.js 24.
-- Optional configuration: `CODEX_CONFIG`, `LINEAR_AXI_AUTH_FILE`, `LINEAR_AXI_MCP_TOKEN`, `LINEAR_AXI_MCP_URL`, `LINEAR_MCP_TOKEN`.
+- Optional configuration: `CODEX_CONFIG`, `LINEAR_AXI_MCP_TOKEN`, `LINEAR_AXI_MCP_URL`, `LINEAR_MCP_TOKEN`.
 - Local install: `npm ci`.
 
 ## Git

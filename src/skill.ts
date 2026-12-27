@@ -91,7 +91,7 @@ Run \`linear-axi assets upload --workspace <slug> --file <local-file>\` for a pr
 
 ## Change a saved text
 
-Change one part of a description or a document with \`--old <text> --new <text>\`, or several parts with \`--patch-file <json-file>\`. \`--old\` must match the saved text exactly once. To replace a complete text that is not empty, read it with \`view\` and pass its \`textVersion\` as \`--text-version\`. If another person or agent changed the text after your read, the update is refused and nothing is saved: read the text again and repeat your change.
+Change one part of the description of an issue or a project, or of a document, with \`--old <text> --new <text>\`, or several parts with \`--patch-file <json-file>\`. \`--old\` must match the saved text exactly once. To replace a complete text that is not empty, read it with \`view\` and pass its \`textVersion\` as \`--text-version\`. If another person or agent changed the text after your read, the update is refused and nothing is saved: read the text again and repeat your change.
 
 ## Tips
 
