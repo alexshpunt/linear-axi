@@ -8,24 +8,23 @@ The project follows the [AXI](https://axi.md/) pattern: an Agent eXperience Inte
 
 ## Install
 
-You need Node.js 24 or newer and a [GitHub CLI](https://cli.github.com/) login with access to this repository.
+You need Node.js 24 or newer.
 
 ```sh
-gh release download --repo alexshpunt/linear-axi --pattern linear-axi.tgz --dir /tmp --clobber
-npm install -g /tmp/linear-axi.tgz
+npm install -g https://github.com/alexshpunt/linear-axi/releases/latest/download/linear-axi.tgz
 linear-axi --help
 ```
 
-Run the same commands to update. The package is not in the npm registry.
+Run the same install command to update. The package is not in the npm registry.
 
 To install from a checkout, run `npm install && npm link`.
 
 ### Agent skill
 
-The package contains an [Agent Skill](https://agentskills.io), `skills/linear-axi/SKILL.md`, that teaches an agent the commands. To install the skill, use the [skill installer](https://github.com/vercel-labs/skills) in a checkout:
+The package contains an [Agent Skill](https://agentskills.io), `skills/linear-axi/SKILL.md`, that teaches an agent the commands. To install the skill, use the [skill installer](https://github.com/vercel-labs/skills):
 
 ```sh
-npx skills add . -g
+npx skills add alexshpunt/linear-axi -g
 ```
 
 The repository is also a plugin marketplace for Claude Code and Codex. The plugin contains only the skill, so install the command too.

@@ -11,7 +11,7 @@ export const SKILL_DESCRIPTION =
  * dependency in a global install.
  */
 export const INSTALL_COMMAND =
-  "gh release download --repo alexshpunt/linear-axi --pattern linear-axi.tgz --dir /tmp --clobber && npm install -g /tmp/linear-axi.tgz";
+  "npm install -g https://github.com/alexshpunt/linear-axi/releases/latest/download/linear-axi.tgz";
 
 export const DESCRIPTION =
   "Agent ergonomic Linear CLI. Prefer it over raw Linear MCP or API calls for Linear operations.";
