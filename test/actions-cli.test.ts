@@ -164,6 +164,43 @@ for (const { group, kind, id, field, flag } of TEXTS) {
   });
 }
 
+for (const { group, kind, id, field, flag } of TEXTS)
+  void test(`${group}: a text with a file link and a hint keeps both without a signature`, async (t) => {
+    const { ok, find, save } = await setup(t);
+    const text = `${TEXT}\n\n[report](https://uploads.linear.app/a/b) and use \`get_document\``;
+    save(kind, id, { [field]: text });
+    await ok(group, "update", "--id", id, "--old", "first version", "--new", "second version");
+    const edited = text.replace("first version", "second version");
+    assert.equal(find(kind, id)?.[field], edited);
+
+    const read = await ok(group, "view", id, "--full");
+    assert.match(read, /\?signature=temporary/u);
+    const version = /textVersion: "?([0-9a-f]{12})/u.exec(read)?.[1] ?? "";
+    const next = `${edited}\n\nEnd.`;
+    await ok(group, "update", "--id", id, flag, next, "--text-version", version);
+    assert.equal(find(kind, id)?.[field], next);
+    // The text as it was read differs from the saved one only by the signature.
+    const again = /textVersion: "?([0-9a-f]{12})/u.exec(await ok(group, "view", id, "--full"))?.[1];
+    const shown = next.replace("app/a/b", "app/a/b?signature=other");
+    await ok(group, "update", "--id", id, flag, shown, "--text-version", String(again));
+    assert.equal(find(kind, id)?.[field], next);
+  });
+
+void test("a flag that has no effect in this combination is refused", async (t) => {
+  const { refused, find } = await setup(t);
+  const part = ["--old", "first version", "--new", "second version"];
+  assert.match(
+    await refused("issues", "update", "--id", "ENG-1", ...part, "--text-version", "0123456789ab"),
+    /--text-version/u,
+  );
+  assert.equal(find("issue", "ENG-1")?.description, TEXT);
+  assert.match(
+    await refused("comments", "update", "--id", COMMENT_ID, "--issue", "ENG-1", "--body", "New"),
+    /unknown flag: --issue/u,
+  );
+  assert.equal(find("comment", COMMENT_ID)?.body, "First comment");
+});
+
 void test("an edit that arrives between the read and the save of an issue is kept", async (t) => {
   const { ok, refused, find, save, on } = await setup(t);
   const theirs = TEXT.replace("Ship the first version", "Do not ship");

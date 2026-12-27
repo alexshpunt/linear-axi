@@ -29,7 +29,8 @@ const COMMENT_CONTINUATION_FLAGS = [
   "full",
 ];
 const COMMENT_MUTATION_FIELDS = ["id", "issue", "body"];
-const COMMENT_MUTATION_FLAGS = ["help", "body-file", ...COMMENT_MUTATION_FIELDS];
+const COMMENT_UPDATE_FLAGS = ["help", "body-file", "id", "body"];
+const COMMENT_CREATE_FLAGS = [...COMMENT_UPDATE_FLAGS, "issue"];
 const COMMENT_UPDATE_HELP = [
   'Run `linear-axi comments update --id <comment-id> --body "Ready"`',
   "Run `linear-axi comments list --issue LIN-123` to find the comment id",
@@ -100,7 +101,7 @@ async function createCommentCommand(args: string[], runtime: Runtime) {
   });
   if (parsed.help) return commentCreateHelp();
   rejectUnsupportedCommentFlags(parsed);
-  rejectUnknownFlags(parsed, "comments create", COMMENT_MUTATION_FLAGS);
+  rejectUnknownFlags(parsed, "comments create", COMMENT_CREATE_FLAGS);
   if (parsed.id) {
     throw usage("comments create supports issue comments only", COMMENT_CREATE_HELP);
   }
@@ -127,7 +128,7 @@ async function updateCommentCommand(args: string[], runtime: Runtime) {
     example: 'comments update --id <comment-id> --body "Ready"',
   });
   if (parsed.help) return commentUpdateHelp();
-  rejectUnknownFlags(parsed, "comments update", COMMENT_MUTATION_FLAGS);
+  rejectUnknownFlags(parsed, "comments update", COMMENT_UPDATE_FLAGS);
   const { id, body } = await commentToolArgs(parsed, runtime);
   const commentId = requireText(id, "comments update requires --id", COMMENT_UPDATE_HELP);
   requireValue(body, "--body or --body-file is required", COMMENT_UPDATE_HELP);

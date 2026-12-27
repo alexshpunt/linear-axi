@@ -5,11 +5,10 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { CLI_PATH as cli } from "./fixtures/cli-path.ts";
 import { fixtureString } from "./fixtures/http.ts";
 import { jsonRecord } from "./fixtures/json.ts";
 
-const cli = fileURLToPath(import.meta.resolve("#axi/bin.ts"));
 const network = new URL("./fixtures/app-renewal-network.mjs", import.meta.url).href;
 const keys = { Work: "synthetic-work-key", Home: "synthetic-home-key" };
 // `script` of util-linux gives the command a real terminal.
@@ -199,6 +198,7 @@ const CHANGES = [
   ["accounts", "reset"],
   ["accounts", "rename", "Work", "Other"],
   ["accounts", "remove", "Work"],
+  ["auth", "list", "--json"],
   ["auth", "login", "--json"],
   ["auth", "import", "--json"],
   ["auth", "logout", "--json"],

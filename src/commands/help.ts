@@ -428,7 +428,7 @@ private input:
   Send finish JSON with callbackUrl on private stdin.
   Keep tokens and callback URLs out of command arguments, chat and shell history.
 selection:
-  Only the user changes accounts, with linear-axi accounts.
+  An agent can use status only. The user changes the accounts, with linear-axi accounts.
   The account of the repository applies first, then the explicit default, never an arbitrary account.
   Pi keeps active selection per session. Switching does not change another session.
   Logout removes the selected saved profile for all its sessions and clears its default.

@@ -268,9 +268,13 @@ function formattedPreview(value: unknown, limit: number) {
   };
 }
 
+/** Name our command in the note at the end of a shortened text. The text itself stays exact. */
 function rewriteMcpHints(text: string, id: unknown): string {
   const replacement = id
     ? `run \`linear-axi documents view ${valueText(id)} --full\``
     : "run `linear-axi documents view <id> --full`";
-  return text.replace(/use `get_document`/g, replacement);
+  return text.replace(
+    /(?<=\(truncated, )use `get_document`(?= for full description\)$)/u,
+    replacement,
+  );
 }

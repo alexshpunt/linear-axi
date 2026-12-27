@@ -673,6 +673,8 @@ async function currentProject(
       }
     }`,
     { filter: entityFilter(value) },
+    // A patch is applied to the stored text and saved with it.
+    { signed: false },
   );
   const found = sole(nodes(data.projects), `projects named "${value}"`);
   if (!found) throw new Refused(`Error: Could not find project "${value}"`);

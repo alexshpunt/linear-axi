@@ -16,7 +16,8 @@ import type { McpClientLike, ParsedFlags } from "#axi/types.ts";
 type AuthRuntime = Parameters<typeof managedAuthCommand>[1] & { client?: McpClientLike };
 type LegacyAuthRuntime = AuthRuntime & { client: McpClientLike };
 
-const READ_ACTIONS: ReadonlySet<string> = new Set(["status", "list", "epoch"]);
+/** What an agent may read: the active account, not the other saved ones. */
+const READ_ACTIONS: ReadonlySet<string> = new Set(["status", "epoch"]);
 
 export async function authCommand(args: string[], runtime: AuthRuntime) {
   if (runtime.connection || args.includes("--json")) {

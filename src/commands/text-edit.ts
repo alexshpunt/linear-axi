@@ -30,8 +30,11 @@ export async function applyTextEdits(
   const { old, new: next, "patch-file": file } = parsed;
   if (old === undefined && next === undefined && file === undefined) return;
   const help = [`Run \`${view}\` and copy the old text exactly`];
-  if (toolArgs[field] !== undefined)
-    throw usage(`a partial edit cannot be combined with a complete ${field}`, help);
+  if (toolArgs[field] !== undefined || parsed["text-version"] !== undefined)
+    throw usage(
+      `a partial edit cannot be combined with a complete ${field} or --text-version`,
+      help,
+    );
   if (file !== undefined) {
     if (old !== undefined || next !== undefined)
       throw usage("--patch-file cannot be combined with --old and --new", help);
@@ -82,5 +85,6 @@ export function guardCompleteText(
       `Run \`${view}\`, apply your change to the current text and save it again`,
     ]);
   delete toolArgs[field];
-  if (next !== stored) toolArgs.patch = [{ op: "replace", old_string: stored, new_string: next }];
+  if (textVersion(next) !== version)
+    toolArgs.patch = [{ op: "replace", old_string: stored, new_string: next }];
 }

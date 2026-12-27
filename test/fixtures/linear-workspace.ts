@@ -5,18 +5,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { NamedConnections } from "#axi/named-connections.ts";
+import { CLI_PATH as cli } from "./cli-path.ts";
 import { fixtureRecord } from "./json.ts";
 import { applyV4a } from "./v4a.ts";
 
 type Row = Record<string, unknown>;
 type Kind = "issue" | "project" | "document" | "comment";
 
-const cli = fileURLToPath(import.meta.resolve("#axi/bin.ts"));
 const network = new URL("./app-renewal-network.mjs", import.meta.url).href;
 const KEY = "synthetic-workspace-key";
 const SLUG = "acme";
@@ -285,7 +284,13 @@ export async function linearWorkspace(t: TestContext) {
       return;
     }
     const data = answer(name, String(query), fixtureRecord(variables ?? {}));
-    if (data) send(200, { data });
+    // Linear adds a temporary signature to each file link of a text that is read with this header.
+    const signed = request.headers["public-file-urls-expire-in"] !== undefined;
+    const shown = JSON.stringify({ data }).replaceAll(
+      /https:\/\/uploads\.linear\.app\/[\w/.-]+/gu,
+      (link) => (signed && name !== "Upload" ? `${link}?signature=temporary` : link),
+    );
+    if (data) send(200, JSON.parse(shown));
     else send(400, { errors: [{ message: `The fixture has no answer for ${name}` }] });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

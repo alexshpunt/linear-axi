@@ -216,6 +216,7 @@ const saveDocument: WriteHandler = async ({ api }, input) => {
     const data = await api.read(
       "query LinearDocumentContent($id: String!) { document(id: $id) { content } }",
       { id },
+      { signed: false },
     );
     const { content } = row(data.document);
     fields.content = applyPatch(typeof content === "string" ? content : "", input.patch);
