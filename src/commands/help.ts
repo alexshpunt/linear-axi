@@ -16,7 +16,6 @@ examples:
   linear-axi documents view <id>
   linear-axi issues update --id LIN-123 --state Done
   linear-axi comments create --issue LIN-123 --body "Ready for review."
-  linear-axi update --check
 env[14]:
   LINEAR_AXI_ENV_FILE, LINEAR_AXI_MCP_URL, LINEAR_AXI_MCP_TOKEN, LINEAR_MCP_TOKEN,
   CODEX_CONFIG, LINEAR_AXI_GRAPHQL_URL,

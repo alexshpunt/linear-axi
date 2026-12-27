@@ -35,7 +35,7 @@ import { assetCommand } from "./commands/assets.ts";
 import { apiCommand } from "./commands/api.ts";
 import { RawGraphqlInputError } from "./native-raw-graphql.ts";
 import { LinearStorageClient } from "./storage.ts";
-import { DESCRIPTION } from "./skill.ts";
+import { DESCRIPTION, INSTALL_COMMAND } from "./skill.ts";
 import { usageFetch } from "./usage-fetch.ts";
 import { readLinearUsage, reserveLinearUsageProbe } from "./usage-log.ts";
 import { join } from "node:path";
@@ -97,6 +97,8 @@ const COMMANDS: Readonly<Record<string, Command | undefined>> = {
     await response.body?.cancel();
     return "";
   },
+  // Replaces the command of the SDK, which looks for updates on npm.
+  update: () => renderToon({ version: VERSION, help: [`Run \`${INSTALL_COMMAND}\` to update`] }),
   init: initCommand,
   search: searchCommand,
   resources: resourceCommand,
