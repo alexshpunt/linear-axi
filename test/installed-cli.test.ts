@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { jsonRecord } from "./fixtures/json.ts";
 import { ISSUE_ID, linearWorkspace, TEXT } from "./fixtures/linear-workspace.ts";
@@ -49,5 +49,15 @@ void test(
     assert.match(await ok("issues", "list", "--all-projects"), /Fix login/u);
     await ok("issues", "update", "--id", "ENG-1", "--old", "first version", "--new", "release");
     assert.equal(find("issue", ISSUE_ID)?.description, TEXT.replace("first version", "release"));
+
+    // A host tests against the same package: its fixture starts the installed command.
+    const testing = join(prefix, "lib/node_modules/@alexshpunt/linear-axi/dist/testing.js");
+    const { createMcpRequestCountFixture } = (await import(
+      pathToFileURL(testing).href
+    )) as typeof import("./testing.ts");
+    const host = await createMcpRequestCountFixture();
+    t.after(() => host.close());
+    await host.readProject();
+    assert.equal(host.snapshot().project, 1);
   },
 );

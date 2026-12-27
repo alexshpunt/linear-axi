@@ -4,7 +4,6 @@ import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -15,11 +14,11 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { decode } from "@toon-format/toon-v4";
+import { CLI_PATH as cli } from "#axi-test/fixtures/cli-path.ts";
 import { NamedConnections } from "#axi/named-connections.ts";
 import { LinearOAuthProvider } from "#axi/mcp.ts";
 
 const execute = promisify(execFile);
-const cli = fileURLToPath(import.meta.resolve("#axi/bin.ts"));
 const projectId = "3e628084-1d02-49d4-8654-2f28baa4fb70";
 const workspace = "request-count-fixture";
 export const PRIVATE_RATE_LIMIT_BODY = "private-rate-limit-body-never-exposed";

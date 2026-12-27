@@ -4,15 +4,14 @@ import { createServer } from "node:http";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CLI_PATH as cli, CLI_URL } from "#axi-test/fixtures/cli-path.ts";
 import { NamedConnections } from "#axi/named-connections.ts";
 
 const execute = promisify(execFile);
-const cli = fileURLToPath(import.meta.resolve("#axi/bin.ts"));
 export const COMMENT_ID = "ba09f3e0-4387-4935-b7fa-fbf2ef711af2";
 export const COMMENT_ISSUE_ID = "afe17780-2fd9-4b03-bd81-c79199a6c4e5";
 export const COMMENT_WORKSPACE = "comment-fixture";
@@ -510,7 +509,7 @@ export async function commentCreateFixture(
     environment.LINEAR_AXI_AUTH_EPOCH = selected.epoch;
     await mkdir(join(directory, ".pi"), { recursive: true });
     const shim = join(directory, "axi.mjs");
-    await writeFile(shim, `await import(${JSON.stringify(import.meta.resolve("#axi/bin.ts"))});\n`);
+    await writeFile(shim, `await import(${JSON.stringify(CLI_URL)});\n`);
     await writeFile(join(directory, ".pi", "linear.json"), JSON.stringify({ axiPath: shim }));
   } catch (error) {
     await close();
