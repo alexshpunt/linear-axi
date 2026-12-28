@@ -20,13 +20,15 @@ const endpoint = "https://api.linear.app/graphql";
 const maximumBytes = 2 * 1024 * 1024;
 const scopeQuery = "query RawGraphqlWorkspace { viewer { organization { id urlKey } } }";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const slug = /^[A-Za-z0-9_-]+$/u;
 export interface RawGraphqlRequest {
   query: string;
   variables?: Record<string, unknown>;
   operationName?: string;
 }
 export interface RawGraphqlReceipt {
-  workspace: string;
+  /** Unknown until Linear named the workspace of the account, if the caller named none. */
+  workspace?: string;
   operationType: "query" | "mutation";
   operationName?: string;
   status: number | null;
@@ -220,18 +222,19 @@ export class NativeRawGraphqlClient {
     this.options = options;
   }
 
+  /** Only a query may leave out the workspace. It then uses the one of the account. */
   async execute(
     value: unknown,
-    workspace: string,
+    workspace: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawGraphqlReceipt> {
     const { request, operationType } = validateRawGraphqlRequest(value);
-    if (!/^[A-Za-z0-9_-]+$/u.test(workspace)) invalid();
+    if (workspace === undefined ? operationType === "mutation" : !slug.test(workspace)) invalid();
     const timeout = this.options.timeoutMs ?? 30000;
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 30000) invalid();
     const deadline = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
     const receipt: RawGraphqlReceipt = {
-      workspace,
+      ...(workspace === undefined ? {} : { workspace }),
       operationType,
       ...(request.operationName ? { operationName: request.operationName } : {}),
       status: null,
@@ -280,9 +283,12 @@ export class NativeRawGraphqlClient {
         !isRecord(org) ||
         typeof org.id !== "string" ||
         !uuid.test(org.id) ||
-        org.urlKey !== workspace
+        typeof org.urlKey !== "string" ||
+        !slug.test(org.urlKey) ||
+        (workspace !== undefined && org.urlKey !== workspace)
       )
         failure("LINEAR_IDENTITY_MISMATCH");
+      receipt.workspace = org.urlKey;
       deadline.throwIfAborted();
       const response = await send(request, true);
       receipt.status = response.status;

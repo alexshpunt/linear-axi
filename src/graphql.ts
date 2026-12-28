@@ -39,7 +39,7 @@ export interface NativeIssueEstimate {
 export interface NativeSearchClient {
   executeGraphql?(
     input: unknown,
-    workspace: string,
+    workspace: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawGraphqlReceipt>;
   searchObjects(input: NativeSearchInput): Promise<NativeSearchPage>;
@@ -71,7 +71,7 @@ export class LinearGraphqlClient {
   private readonly raw: NativeRawGraphqlClient;
   async executeGraphql(
     input: unknown,
-    workspace: string,
+    workspace: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawGraphqlReceipt> {
     return this.raw.execute(input, workspace, signal);

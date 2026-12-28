@@ -117,10 +117,11 @@ A file must be a regular local file of at most 25 MiB. Upload and attachment hav
 ### Raw GraphQL
 
 ```sh
-linear-axi api graphql --workspace acme --input-file request.json
+linear-axi api graphql --input-file request.json
+linear-axi api graphql --workspace acme --input-file mutation.json
 ```
 
-The file holds `query`, and optionally `variables` and `operationName`. Use it for what the other commands do not cover.
+The file holds `query`, and optionally `variables` and `operationName`. A mutation needs `--workspace`. A query uses the workspace of the account without it. Use it for what the other commands do not cover.
 
 ## Output
 
