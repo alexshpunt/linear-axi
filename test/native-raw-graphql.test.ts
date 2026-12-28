@@ -109,6 +109,17 @@ void test("a foreign workspace refuses the raw request without a mutation", asyn
   assert.equal(f.calls.length, 1);
 });
 
+void test("a query without a workspace uses the one of the account, and a mutation needs one", async () => {
+  const read = fixture({ data: { viewer: { id: "fixture-id" } } });
+  const receipt = await read.client.execute({ query: "{ viewer { id } }" }, undefined);
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.workspace, "example");
+
+  const change = fixture();
+  await assert.rejects(change.client.execute(request, undefined), /LINEAR_GRAPHQL_INPUT_INVALID/u);
+  assert.equal(change.calls.length, 0);
+});
+
 void test("GraphQL partial data and extensions survive while mutation effects remain unknown", async () => {
   const errors = [
     { message: "Fixture field failed", path: ["second"], extensions: { code: "FORBIDDEN" } },

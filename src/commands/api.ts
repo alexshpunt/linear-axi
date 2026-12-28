@@ -7,17 +7,17 @@ import type { Runtime } from "#axi/types.ts";
 export async function apiCommand(args: string[], runtime: Runtime): Promise<string> {
   const parsed = parseFlags(args, {
     boolean: ["help"],
-    example: "api graphql --workspace example --input-file request.json",
+    example: "api graphql --input-file request.json",
   });
   const { workspace } = parsed;
   if (parsed.help)
-    return "usage: linear-axi api graphql --workspace <slug> --input-file <local-json-file>\n";
+    return "usage: linear-axi api graphql [--workspace <slug>] --input-file <local-json-file>\nA mutation needs --workspace. A query uses the workspace of the account without it.\n";
   if (
     parsed.positionals.length !== 1 ||
     parsed.positionals[0] !== "graphql" ||
     Object.keys(parsed).some((k) => !["positionals", "workspace", "input-file"].includes(k)) ||
-    typeof workspace !== "string" ||
-    !/^[A-Za-z0-9_-]+$/u.test(workspace)
+    (workspace !== undefined &&
+      (typeof workspace !== "string" || !/^[A-Za-z0-9_-]+$/u.test(workspace)))
   )
     throw usage("invalid raw GraphQL request");
   let input: unknown;
