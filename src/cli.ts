@@ -25,6 +25,7 @@ import { homeCommand } from "./commands/home.ts";
 import { initCommand } from "./commands/init.ts";
 import { issueCommand } from "./commands/issues.ts";
 import { listResourceCommand } from "./commands/list-resource.ts";
+import { labelCommand } from "./commands/labels.ts";
 import { milestoneCommand } from "./commands/milestones.ts";
 import { projectCommand } from "./commands/projects.ts";
 import { LIST_TOOL_ALIASES, normalizeError } from "./commands/shared.ts";
@@ -110,6 +111,8 @@ const COMMANDS: Readonly<Record<string, Command | undefined>> = {
   issue: issueCommand,
   comments: commentCommand,
   comment: commentCommand,
+  labels: labelCommand,
+  label: labelCommand,
   milestones: milestoneCommand,
   milestone: milestoneCommand,
   cycles: cycleCommand,

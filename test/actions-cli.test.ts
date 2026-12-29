@@ -89,6 +89,7 @@ void test("a flag that the command does not know is refused and nothing is saved
     ["projects", "update", "--id", PROJECT_ID, "--name", "Changed"],
     ["documents", "create", "--title", "Second", "--project", "Roadmap"],
     ["documents", "update", "--id", DOCUMENT_ID, "--title", "Changed"],
+    ["labels", "create", "--name", "Second", "--team", "ENG"],
     ["comments", "create", "--issue", "ENG-1", "--body", "Second"],
     ["comments", "update", "--id", COMMENT_ID, "--body", "Changed"],
   ];
@@ -124,6 +125,26 @@ void test("documents: find, read, create and change", async (t) => {
   await ok("documents", "update", "--id", DOCUMENT_ID, "--title", "Final spec");
   assert.equal(find("document", DOCUMENT_ID)?.title, "Final spec");
   assert.equal(find("document", DOCUMENT_ID)?.content, TEXT);
+});
+
+void test("labels: a new label goes into the group of its team, once", async (t) => {
+  const { ok, refused, store } = await setup(t);
+  const command = ["labels", "create", "--name", "Billing", "--team", "ENG", "--parent", "Area"];
+  await ok(...command);
+  const created = [...store.issueLabel.values()].at(-1);
+  assert.partialDeepStrictEqual(created, {
+    name: "Billing",
+    team: { key: "ENG" },
+    parent: { name: "Area" },
+  });
+  assert.match(await ok("labels", "list", "--team", "ENG"), /Billing,Area/u);
+
+  assert.match(await refused(...command), new RegExp(String(created?.id), "u"));
+  const other = ["labels", "create", "--name", "Search"];
+  assert.match(await refused(...other, "--team", "NOPE"), /team not found: NOPE/u);
+  assert.match(await refused(...other, "--team", "ENG", "--parent", "Billing"), /group not found/u);
+  await refused("labels", "create", "--team", "ENG");
+  assert.equal(store.issueLabel.size, 2);
 });
 
 void test("comments: find, read, create and change", async (t) => {

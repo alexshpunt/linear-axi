@@ -416,7 +416,7 @@ const getStatus: ReadHandler = async (api, input) => {
   return status;
 };
 
-export const LABEL_FIELDS = "id name color description archivedAt";
+export const LABEL_FIELDS = "id name color description archivedAt isGroup parent { name }";
 
 export function labelReply(label: Row): Row {
   return {
@@ -425,6 +425,8 @@ export function labelReply(label: Row): Row {
     color: label.color,
     description: label.description ?? null,
     archivedAt: label.archivedAt ?? null,
+    isGroup: label.isGroup === true,
+    parent: asRecord(label.parent)?.name ?? null,
   };
 }
 
