@@ -6,6 +6,16 @@ import { build } from "esbuild";
 const root = fileURLToPath(new URL("./", import.meta.url));
 const dist = path.join(root, "dist");
 const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+/**
+ * Circus runs the package without an install, so there it brings its dependencies. Some of them use
+ * `require`, and one shows the name of the program from `process.argv`.
+ */
+const COMPLETE = {
+  external: ["#axi-package"],
+  banner: {
+    js: 'import{createRequire as __cr}from"node:module";const require=__cr(import.meta.url);process.argv[1]="hc linear";',
+  },
+};
 const scratch = await mkdtemp(path.join(root, ".tmp-axi-build-"));
 
 try {
@@ -25,7 +35,9 @@ try {
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["#axi-package", ...Object.keys(manifest.dependencies)],
+    ...(process.env.HC_NAMES === "1"
+      ? COMPLETE
+      : { external: ["#axi-package", ...Object.keys(manifest.dependencies)] }),
   });
   await mkdir(dist, { recursive: true });
   for (const entry of await readdir(scratch)) {

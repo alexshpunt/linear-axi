@@ -169,6 +169,6 @@ The source runs directly as TypeScript. `npm run build` writes the installed Jav
 
 `src/cli.ts` routes the commands to `src/commands/`. `src/api/` holds the GraphQL operations, and `src/lib/` the shared helpers. The tests run the real command against a small Linear server in `test/fixtures/`.
 
-A tag `v<version>` that matches `package.json` makes a GitHub release with the packed command.
+A tag `v<version>` that matches `package.json` makes a GitHub release: `linear-axi.tgz`, and `hc-linear.tgz` for Circus. The second one uses the names of the commands of Circus ([scripts/hc-names.ts](scripts/hc-names.ts)) and contains its dependencies.
 
 `npm run demo` renders `docs/demo.tape` with [VHS](https://github.com/charmbracelet/vhs). It creates real projects, issues and comments in Linear.
