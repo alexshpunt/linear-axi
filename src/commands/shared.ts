@@ -155,6 +155,31 @@ export async function ensureProjectDoesNotExist(name: string, team: string, runt
   });
 }
 
+/** The team of that id, key or name, or null. */
+export async function getTeamDetail(team: string, runtime: Runtime): Promise<InputRecord | null> {
+  const result = await callAvailableTool(runtime, ["get_team"], { query: team });
+  const detail = result.isError ? undefined : asRecord(extractData(result));
+  return [detail?.id, detail?.key, detail?.name].some((value) => isSameText(value, team))
+    ? (detail ?? null)
+    : null;
+}
+
+/** Without a team the list holds only workspace labels, so it already has the right scope. */
+export async function ensureLabelDoesNotExist(name: string, teamId: unknown, runtime: Runtime) {
+  await ensureNamedResourceDoesNotExist(runtime, {
+    resource: "label",
+    listTool: "list_issue_labels",
+    listArgs: { name, ...(teamId ? { team: teamId } : {}), includeGroups: true, limit: 10 },
+    query: name,
+    team: "",
+    name: (label) => label.name,
+    id: (label) => valueText(label.id ?? "<id>"),
+    help: () => [
+      `Run \`linear-axi issues update --id <id> --label ${formatCommandArg(name)}\` to use the existing label; it replaces the labels of the issue`,
+    ],
+  });
+}
+
 export function projectSaveToolArgs(toolName: string, args: InputRecord): InputRecord {
   if (toolName !== "save_project") return args;
   const { team, teamId, ...projectArgs } = args;

@@ -72,6 +72,8 @@ linear-axi comments create --issue ENG-123 --body "Ready for review."
 linear-axi comments update --id <comment-id> --body "Merged."
 linear-axi milestones list --project "Roadmap"
 linear-axi cycles list --team ENG --type current
+linear-axi labels list --team ENG
+linear-axi labels create --name "Billing" --team ENG --parent "Area"
 ```
 
 ### Change a saved text

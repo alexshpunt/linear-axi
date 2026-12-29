@@ -74,6 +74,10 @@ export function groupHelp(name: string, subcommands: readonly string[]) {
       'linear-axi milestones create --project "Roadmap" --name "Beta"',
       'linear-axi milestones update --project "Roadmap" --id <id> --targetDate <yyyy-mm-dd>',
     ],
+    labels: [
+      "linear-axi labels list --team ENG",
+      'linear-axi labels create --name "Billing" --team ENG --parent "Area"',
+    ],
     cycles: ["linear-axi cycles list --team ENG --type current"],
     statuses: ["linear-axi statuses list --team ENG"],
   };
@@ -277,6 +281,20 @@ flags:
   --targetDate <yyyy-mm-dd>
 examples:
   linear-axi milestones update --project "Roadmap" --id <id> --targetDate <yyyy-mm-dd>
+`;
+}
+
+export function labelCreateHelp() {
+  return `usage: linear-axi labels create --name <name> [--team <team>] [--parent <group>]
+flags:
+  --name <name>
+  --team <team>  without it, the label belongs to the workspace and all teams see it
+  --teamId <team-id>
+  --parent <group>  name or id of a label group; a group of a team also needs --team
+  --description <text>
+  --color <#rrggbb>  default: the color of the group
+examples:
+  linear-axi labels create --name "Billing" --team ENG --parent "Area"
 `;
 }
 

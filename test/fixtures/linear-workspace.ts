@@ -1,6 +1,7 @@
 // A small Linear that keeps what the CLI saves. The CLI runs as a real process against it.
 import type { TestContext } from "node:test";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,14 +15,14 @@ import { fixtureRecord } from "./json.ts";
 import { applyV4a } from "./v4a.ts";
 
 type Row = Record<string, unknown>;
-type Kind = "issue" | "project" | "document" | "comment";
+type Kind = "issue" | "project" | "document" | "comment" | "issueLabel";
 
 const network = new URL("./app-renewal-network.mjs", import.meta.url).href;
 const KEY = "synthetic-workspace-key";
 const SLUG = "acme";
 const organization = { id: "55555555-5555-4555-8555-555555555555", name: "Acme", urlKey: SLUG };
 const viewer = { id: "user-1", name: "Fixture", email: "fixture@example.com" };
-const team = { id: "team-1", name: "Engineering", key: "ENG" };
+const team = { id: "77777777-7777-4777-8777-777777777777", name: "Engineering", key: "ENG" };
 const todo = { id: "state-todo", name: "Todo", type: "unstarted" };
 const done = { id: "state-done", name: "Done", type: "completed" };
 const none = { nodes: [], pageInfo: { hasNextPage: false } };
@@ -31,6 +32,7 @@ export const ISSUE_ID = "11111111-1111-4111-8111-111111111111";
 export const PROJECT_ID = "22222222-2222-4222-8222-222222222222";
 export const DOCUMENT_ID = "33333333-3333-4333-8333-333333333333";
 export const COMMENT_ID = "44444444-4444-4444-8444-444444444444";
+export const LABEL_GROUP_ID = "66666666-6666-4666-8666-666666666666";
 export const TEXT = "## Goal\n\nShip the first version.\n\n## Notes\n\nNothing yet.";
 
 export interface CliResult {
@@ -45,6 +47,7 @@ export async function linearWorkspace(t: TestContext) {
     project: new Map(),
     document: new Map(),
     comment: new Map(),
+    issueLabel: new Map(),
   };
   const files: Array<{ url: string; bytes: Buffer; authorization?: string }> = [];
   const operations: string[] = [];
@@ -58,7 +61,15 @@ export async function linearWorkspace(t: TestContext) {
 
   /** Save fields of a mutation input the way Linear shows them afterwards. */
   const save = (kind: Kind, id: string, input: Row): Row => {
-    const { teamId: _team, teamIds: _teams, stateId, projectId, issueId, ...fields } = input;
+    const {
+      teamId: _team,
+      teamIds: _teams,
+      stateId,
+      projectId,
+      issueId,
+      parentId,
+      ...fields
+    } = input;
     const known = store[kind].get(id);
     const number = store[kind].size + 1;
     const base: Record<Kind, Row> = {
@@ -94,6 +105,7 @@ export async function linearWorkspace(t: TestContext) {
         sharedWith: [],
       },
       comment: { user: viewer },
+      issueLabel: { team: _team ? team : null, isGroup: false },
     };
     const saved = {
       ...(known ?? { id, createdAt: "2026-01-01T00:00:00.000Z", ...base[kind] }),
@@ -102,6 +114,9 @@ export async function linearWorkspace(t: TestContext) {
       ...(stateId ? { state: stateId === done.id ? done : todo } : {}),
       ...(projectId ? { project: store.project.get(String(projectId)) } : {}),
       ...(issueId ? { issue: store.issue.get(String(issueId)) } : {}),
+      ...(kind === "issueLabel" && parentId
+        ? { parent: store.issueLabel.get(String(parentId)) }
+        : {}),
     };
     store[kind].set(id, saved);
     return saved;
@@ -110,6 +125,7 @@ export async function linearWorkspace(t: TestContext) {
   save("issue", ISSUE_ID, { title: "Fix login", description: TEXT, projectId: PROJECT_ID });
   save("document", DOCUMENT_ID, { title: "Spec", content: TEXT, projectId: PROJECT_ID });
   save("comment", COMMENT_ID, { body: "First comment", issueId: ISSUE_ID });
+  save("issueLabel", LABEL_GROUP_ID, { name: "Area", isGroup: true, teamId: team.id });
 
   const find = (kind: Kind, id: unknown): Row | undefined =>
     [...store[kind].values()].find((item) => [item.id, item.identifier, item.slugId].includes(id));
@@ -127,12 +143,22 @@ export async function linearWorkspace(t: TestContext) {
     );
   };
 
+  /** The labels that the conditions of a list filter let through. */
+  const labels = (filter: unknown) => {
+    const conditions = fixtureRecord(filter).and as Row[];
+    const name = conditions.find((condition) => condition.name)?.name;
+    const groups = !conditions.some((condition) => condition.isGroup);
+    const shown = [...store.issueLabel.values()].filter((label) => groups || !label.isGroup);
+    return name ? named(shown, name) : connection(shown);
+  };
+
   function references(query: string, variables: Row): Row {
     const known: Record<string, Row[] | undefined> = {
       teams: [team],
       users: [viewer],
       workflowStates: [todo, done],
       projects: [...store.project.values()],
+      issueLabels: [...store.issueLabel.values()],
     };
     const found: Row = {};
     for (const [, alias = "", collection = ""] of query.matchAll(/(r\d+): (\w+)\(/gu)) {
@@ -167,6 +193,8 @@ export async function linearWorkspace(t: TestContext) {
         return { issue: find("issue", id) };
       case "LinearComments":
         return { issue: { ...find("issue", id), comments: all("comment") } };
+      case "LinearLabels":
+        return { issueLabels: labels(variables.filter) };
       case "LinearProjects":
         return { projects: all("project") };
       case "LinearProject":
@@ -182,6 +210,8 @@ export async function linearWorkspace(t: TestContext) {
         return { document: find("document", id) };
       case "LinearReferences":
         return references(query, variables);
+      case "LinearTeam":
+        return { teams: named([team], variables.filter) };
       case "LinearFindTeam":
         return { teams: connection([team]) };
       case "LinearCreate":
@@ -215,6 +245,16 @@ export async function linearWorkspace(t: TestContext) {
     }
   }
 
+  /** Linear still offers this old operation, and it takes a team only by its id. */
+  function createLabel({ teamId, parent, ...fields }: Row) {
+    const refused = (text: string) => ({ isError: true, content: [{ type: "text", text }] });
+    if (teamId !== undefined && teamId !== team.id) return refused("teamId must be a UUID.");
+    const group = [...store.issueLabel.values()].find((label) => label.id === parent);
+    if (parent !== undefined && !group?.isGroup) return refused("Parent label group not found");
+    const { id, name } = save("issueLabel", randomUUID(), { ...fields, teamId, parentId: parent });
+    return { content: [{ type: "text", text: JSON.stringify({ id, name }) }] };
+  }
+
   async function mcp(request: IncomingMessage, response: ServerResponse, body: unknown) {
     const protocol = new Server(
       { name: "linear-fixture", version: "1.0.0" },
@@ -225,6 +265,7 @@ export async function linearWorkspace(t: TestContext) {
     }));
     protocol.setRequestHandler(CallToolRequestSchema, ({ params }) => {
       operations.push(params.name);
+      if (params.name === "create_issue_label") return createLabel(fixtureRecord(params.arguments));
       if (params.name !== "UpdateIssue") {
         const text = `MCP error -32602: Tool ${params.name} not found`;
         throw Object.assign(new Error(text), { code: -32602 });

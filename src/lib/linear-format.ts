@@ -8,6 +8,7 @@ const FIELD_HINTS: Record<string, string | undefined> = {
   projects: "id,name,status",
   teams: "id,name,key",
   users: "id,name,email",
+  labels: "id,name,parent",
 };
 
 const STATUS_RANKS: Record<string, number | undefined> = {
@@ -22,6 +23,7 @@ const STATUS_RANKS: Record<string, number | undefined> = {
 export function compactRows(alias: string, data: unknown) {
   if (alias === "issues") return compactIssues(data);
   if (alias === "projects") return compactProjects(data);
+  if (alias === "labels") return asArray(data).map(compactLabel);
   return asArray(data).map((item) => ({
     id: item.id ?? item.identifier ?? item.key ?? item.slug ?? item.name ?? "",
     name: item.name ?? item.title ?? item.displayName ?? item.email ?? "",
@@ -91,6 +93,11 @@ export function compactIssues(data: unknown) {
       id: issue.identifier ?? issue.id ?? "",
     })),
   );
+}
+
+export function compactLabel(value: unknown) {
+  const label = asRecord(value) ?? {};
+  return { id: label.id ?? "", name: label.name ?? "", parent: namedValue(label.parent) };
 }
 
 function compactProjects(data: unknown) {
