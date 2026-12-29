@@ -1,6 +1,6 @@
 {
   "name": "@alexshpunt/linear-axi",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "Linear from the command line, for coding agents",
   "keywords": [
