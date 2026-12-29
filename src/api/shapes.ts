@@ -265,7 +265,7 @@ export function includedSections(issue: Row): Row {
   return sections;
 }
 
-/** The `get_issue` reply; `save_issue` returns the same without history and relations. */
+/** The `get_issue` reply; `save_issue` returns the same without history. */
 export function detailedIssue(issue: Row): Row {
   const extras: Row = {};
   if (issue.attachments) extras.attachments = nodes(issue.attachments);

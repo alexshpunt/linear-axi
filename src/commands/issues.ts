@@ -81,6 +81,7 @@ export async function issueCommand(args: string[], runtime: Runtime) {
 async function viewIssueCommand(args: string[], runtime: Runtime) {
   const parsed = parseFlags(args, { boolean: ["help", "full"], example: "issues view LIN-123" });
   if (parsed.help) return issueViewHelp();
+  rejectUnknownFlags(parsed, "issues view", ["help", "full"]);
   const id = parsed.positionals[0];
   if (!id) throw usage("issue id is required", ["Run `linear-axi issues view <id>`"]);
   if (id === "all")
@@ -88,7 +89,7 @@ async function viewIssueCommand(args: string[], runtime: Runtime) {
       "Run `linear-axi issues list --limit 50` to view many issues",
       "Run `linear-axi issues view <id>` to view one issue",
     ]);
-  const detail = await ensureIssueExists(id, runtime);
+  const detail = await ensureIssueExists(id, runtime, { includeRelations: true });
   // The view lists an estimate only when the issue has one.
   const record = asRecord(detail);
   if (record?.estimate === null) delete record.estimate;

@@ -1674,7 +1674,7 @@ void test("issues view full returns only matching issue detail", async () => {
     }),
   );
 
-  assert.deepEqual(calls, [{ name: "get_issue", args: { id: "LIN-1" } }]);
+  assert.deepEqual(calls, [{ name: "get_issue", args: { id: "LIN-1", includeRelations: true } }]);
   assert.match(output, /title: Right/);
   assert.match(output, /description: Full body/);
   assert.doesNotMatch(output, /Wrong/);

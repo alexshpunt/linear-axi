@@ -82,10 +82,14 @@ export const LIST_CONTINUATION_FLAGS = [
   "all-projects",
 ];
 
-export async function getIssueDetail(id: string, runtime: Runtime) {
+interface IssueReadOptions {
+  includeRelations?: true;
+}
+
+export async function getIssueDetail(id: string, runtime: Runtime, options: IssueReadOptions = {}) {
   return getDetailWithListFallback(runtime, {
     detailTool: "get_issue",
-    detailArgs: { id },
+    detailArgs: { id, ...options },
     listTool: "list_issues",
     listArgs: { query: id, limit: 10 },
     identityFields: ["identifier", "id", "title"],
@@ -93,8 +97,8 @@ export async function getIssueDetail(id: string, runtime: Runtime) {
   });
 }
 
-export async function ensureIssueExists(id: string, runtime: Runtime) {
-  return requireExistingDetail(getIssueDetail(id, runtime), "issue", id, [
+export async function ensureIssueExists(id: string, runtime: Runtime, options?: IssueReadOptions) {
+  return requireExistingDetail(getIssueDetail(id, runtime, options), "issue", id, [
     `Run \`linear-axi issues list --query ${formatCommandArg(id)}\` to search for the issue`,
     'Run `linear-axi issues create --title "Title" --team "<team>"` to create a new issue',
   ]);

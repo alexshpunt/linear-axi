@@ -110,6 +110,16 @@ function compactProjects(data: unknown) {
   );
 }
 
+/** The relations that the issue has; a kind without an issue is left out. */
+function issueRelations(issue: InputRecord): InputRecord {
+  const relations = asRecord(issue.relations) ?? {};
+  return Object.fromEntries(
+    ["blockedBy", "blocks", "relatedTo", "duplicateOf"]
+      .map((kind) => [kind, relations[kind]] as const)
+      .filter(([, others]) => (Array.isArray(others) ? others.length > 0 : Boolean(others))),
+  );
+}
+
 export function compactIssueDetail(value: unknown) {
   const issue = asRecord(value) ?? {};
   const description = valueText(issue.description ?? issue.body ?? "");
@@ -121,6 +131,7 @@ export function compactIssueDetail(value: unknown) {
       title: issue.title ?? "",
       state: issueState(issue),
       assignee: personName(issue.assignee),
+      ...issueRelations(issue),
       description: preview.text,
       url: issue.url ?? "",
     },
@@ -135,6 +146,7 @@ export function compactIssueMutation(value: unknown) {
     state: issueState(issue),
     project: namedValue(issue.project),
     team: namedValue(issue.team),
+    ...issueRelations(issue),
     url: issue.url ?? "",
     // A save that needed several requests may have done only part of them.
     ...(issue.incomplete ? { incomplete: issue.incomplete } : {}),
