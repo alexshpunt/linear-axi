@@ -270,8 +270,11 @@ const RELATION_INPUTS = [
   "removeRelatedTo",
 ];
 
+const namesRelations = (input: InputRecord): boolean =>
+  RELATION_INPUTS.some((key) => input[key] !== undefined);
+
 async function currentIssue(api: LinearApi, id: string, input: InputRecord): Promise<Current> {
-  const relations = RELATION_INPUTS.some((key) => input[key] !== undefined);
+  const relations = namesRelations(input);
   try {
     const data = await api.read(
       `query LinearCurrent($id: String!) { issue(id: $id) { id identifier description team { id } project { id } ${relations ? ALL_ISSUE_RELATIONS : ""} } }`,
@@ -663,11 +666,14 @@ const saveIssue: WriteHandler = async (context, input) => {
     };
 
   // Relations, links and the description edit are not in the payload of an earlier mutation.
-  if (reply && !patched && !further.length) return detailedIssue(reply);
+  const showsRelations = namesRelations(input);
+  if (reply && !patched && !further.length && !showsRelations) return detailedIssue(reply);
   try {
-    const data = await api.read(`query LinearSaved($id: String!) { issue(id: $id) { ${REPLY} } }`, {
-      id: issueId,
-    });
+    const selection = showsRelations ? `${REPLY} ${ALL_ISSUE_RELATIONS}` : REPLY;
+    const data = await api.read(
+      `query LinearSaved($id: String!) { issue(id: $id) { ${selection} } }`,
+      { id: issueId },
+    );
     return detailedIssue(row(data.issue));
   } catch (error) {
     if (!saved) throw error;

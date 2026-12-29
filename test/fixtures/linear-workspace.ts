@@ -78,8 +78,6 @@ export async function linearWorkspace(t: TestContext) {
         url: `https://linear.app/${SLUG}/issue/ENG-${number}/fixture`,
         team,
         state: todo,
-        relations: none,
-        inverseRelations: none,
         labels: none,
         attachments: none,
       },
@@ -130,6 +128,27 @@ export async function linearWorkspace(t: TestContext) {
   const find = (kind: Kind, id: unknown): Row | undefined =>
     [...store[kind].values()].find((item) => [item.id, item.identifier, item.slugId].includes(id));
   const all = (kind: Kind) => connection([...store[kind].values()]);
+
+  /** An issue as Linear answers it: with its relations only when the query asks for them. */
+  const issueAnswer = (id: unknown, query: string): Row | undefined => {
+    const issue = find("issue", id);
+    if (!issue || !query.includes("inverseRelations")) return issue;
+    const side = (own: string, other: string, name: string) =>
+      connection(
+        relations
+          .filter((relation) => relation[own] === issue.id)
+          .map(({ id: relationId, type, [other]: otherId }) => ({
+            id: relationId,
+            type,
+            [name]: find("issue", otherId),
+          })),
+      );
+    return {
+      ...issue,
+      relations: side("issueId", "relatedIssueId", "relatedIssue"),
+      inverseRelations: side("relatedIssueId", "issueId", "issue"),
+    };
+  };
 
   /** The rows that a filter names by id, key or name. */
   const named = (rows: Row[], filter: unknown) => {
@@ -190,7 +209,7 @@ export async function linearWorkspace(t: TestContext) {
       case "LinearSaved":
       case "LinearCommented":
       case "LinearIssueId":
-        return { issue: find("issue", id) };
+        return { issue: issueAnswer(id, query) };
       case "LinearComments":
         return { issue: { ...find("issue", id), comments: all("comment") } };
       case "LinearLabels":
@@ -216,6 +235,11 @@ export async function linearWorkspace(t: TestContext) {
         return { teams: connection([team]) };
       case "LinearCreate":
       case "LinearChange": {
+        if (mutation === "issueRelationDelete") {
+          const at = relations.findIndex((relation) => relation.id === id);
+          relations.splice(at, 1);
+          return { [mutation]: { success: true } };
+        }
         const input = fixtureRecord(variables.input);
         if (mutation === "issueRelationCreate") {
           relations.push(input);

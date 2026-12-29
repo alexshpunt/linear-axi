@@ -80,9 +80,48 @@ void test("issues: a new issue gets its delegate and its relations", async (t) =
   assert.deepEqual(relations.at(-1)?.type, "related");
 });
 
+void test("issues: a view shows the relations of the issue from both sides", async (t) => {
+  const { ok, relations, save } = await setup(t);
+  const second = "99999999-9999-4999-8999-999999999999";
+  save("issue", second, { title: "Second" });
+  assert.doesNotMatch(
+    await ok("issues", "view", "ENG-2"),
+    /blockedBy|blocks|relatedTo|duplicateOf/u,
+  );
+
+  relations.push({ id: "r1", type: "blocks", issueId: ISSUE_ID, relatedIssueId: second });
+  for (const full of [[], ["--full"]]) {
+    const blocked = await ok("issues", "view", "ENG-2", ...full);
+    assert.match(blocked, /blockedBy\[1\]\{id,title\}:\n\s+ENG-1,Fix login/u);
+    const blocking = await ok("issues", "view", "ENG-1", ...full);
+    assert.match(blocking, /blocks\[1\]\{id,title\}:\n\s+ENG-2,Second/u);
+  }
+
+  relations.push({ id: "r2", type: "related", issueId: ISSUE_ID, relatedIssueId: second });
+  relations.push({ id: "r3", type: "duplicate", issueId: second, relatedIssueId: ISSUE_ID });
+  const all = await ok("issues", "view", "ENG-2");
+  assert.match(all, /relatedTo\[1\]\{id,title\}:\n\s+ENG-1,Fix login/u);
+  assert.match(all, /duplicateOf:\n\s+id: ENG-1\n\s+title: Fix login/u);
+});
+
+void test("issues: a save that names a relation answers with the saved relations", async (t) => {
+  const { ok } = await setup(t);
+  const shown = /blockedBy\[1\]\{id,title\}:\n\s+ENG-1,Fix login/u;
+  const fields = ["--title", "Second", "--team", "ENG", "--project", "Roadmap"];
+  assert.match(await ok("issues", "create", ...fields, "--blockedBy", "ENG-1"), shown);
+
+  const update = ["issues", "update", "--id", "ENG-2"];
+  // The relation is there already, so nothing is written, and the answer still shows it.
+  assert.match(await ok(...update, "--title", "Renamed", "--blockedBy", "ENG-1"), shown);
+  assert.doesNotMatch(await ok(...update, "--title", "Again"), /blockedBy/u);
+  assert.doesNotMatch(await ok(...update, "--removeBlockedBy", "ENG-1"), /blockedBy/u);
+  assert.doesNotMatch(await ok("issues", "view", "ENG-2"), /blockedBy/u);
+});
+
 void test("a flag that the command does not know is refused and nothing is saved", async (t) => {
   const { refused, find, store } = await setup(t);
   const commands = [
+    ["issues", "view", "ENG-1"],
     ["issues", "create", "--title", "Second", "--team", "ENG", "--project", "Roadmap"],
     ["issues", "update", "--id", "ENG-1", "--title", "Changed"],
     ["projects", "create", "--name", "Second", "--team", "ENG"],

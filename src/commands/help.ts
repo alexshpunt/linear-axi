@@ -334,6 +334,7 @@ examples:
 
 export function issueViewHelp() {
   return `usage: linear-axi issues view <id> [--full]
+description: Read one issue and its relations. --full includes the complete description and all fields.
 examples:
   linear-axi issues view LIN-123
   linear-axi issues view LIN-123 --full
