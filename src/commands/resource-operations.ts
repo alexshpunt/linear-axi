@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { openPlainFile } from "../windows-files.ts";
 import path from "node:path";
 import { Ajv, type ValidateFunction } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -316,10 +317,7 @@ export async function readInput(filename: unknown, cwd: string): Promise<InputRe
     throw new Error("LINEAR_INPUT_INVALID");
   let file: FileHandle | undefined;
   try {
-    file = await open(
-      path.resolve(cwd, filename),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    file = await openPlainFile(path.resolve(cwd, filename), constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile()) throw new Error("LINEAR_INPUT_INVALID");
     if (info.size > MAX_INPUT_BYTES) throw new Error("LINEAR_INPUT_TOO_LARGE");

@@ -5,9 +5,11 @@ import { deferred } from "./fixtures/http.ts";
 import { mkdtemp, rm, readdir, symlink, writeFile, chmod, utimes, mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { LinearPreflightCache, type PreflightScope } from "#axi/preflight-cache.ts";
+import { windows } from "./fixtures/posix.ts";
 
 const scope: PreflightScope = {
   connectionId: "11111111-1111-4111-8111-111111111111",
@@ -137,7 +139,8 @@ void test("safe corrupted metadata is a miss while unsafe files fail closed", as
   const file = path.join(f.directory, name);
   await writeFile(file, "{broken", { mode: 0o600 });
   assert.deepEqual(await f.cache().get("tools", load, strings), ["2"]);
-  await chmod(file, 0o644);
+  if (windows) execFileSync("icacls", [file, "/grant", "*S-1-1-0:R"]);
+  else await chmod(file, 0o644);
   await assert.rejects(f.cache().get("tools", load, strings), /LINEAR_PREFLIGHT_CACHE_UNSAFE/);
 });
 

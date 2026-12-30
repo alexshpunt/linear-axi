@@ -5,6 +5,7 @@ import { mkdtemp, stat, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { LinearAppTokenProvider } from "#axi/app-token.ts";
+import { assertOwnerOnly } from "./fixtures/posix.ts";
 
 void test("app token provider exchanges client credentials and reuses a mode-600 cache", async () => {
   const dir = await mkdtemp(join(tmpdir(), "linear-axi-token-"));
@@ -29,7 +30,7 @@ void test("app token provider exchanges client credentials and reuses a mode-600
   assert.equal(first, "token-1");
   assert.equal(second, "token-1");
   assert.equal(calls, 1);
-  assert.equal((await stat(cachePath)).mode & 0o777, 0o600);
+  await assertOwnerOnly(cachePath);
 });
 
 void test("operator scope config is used only when environment does not override it", async () => {
@@ -90,7 +91,7 @@ void test("assignable App scope is exchanged exactly and retained through cache 
     );
     assert.equal(await new LinearAppTokenProvider(options).getToken(), "fixture-token-3");
     assert.deepEqual(scopes, [scope, scope, scope]);
-    assert.equal((await stat(options.cachePath)).mode & 0o777, 0o600);
+    await assertOwnerOnly(options.cachePath);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

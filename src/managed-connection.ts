@@ -15,7 +15,13 @@ import type { McpOAuthSession } from "./managed-mcp-oauth.ts";
 import { resourceOperationFailure } from "./lib/resource-failure.ts";
 import { LinearAppTokenProvider, appRenewalScopes } from "./app-token.ts";
 import type { AppRenewalBinding } from "./app-token.ts";
-import { isWindowsBusy, removeAbandonedLock, replaceFile } from "./windows-files.ts";
+import {
+  isWindowsBusy,
+  openPlainFile,
+  removeAbandonedLock,
+  replaceFile,
+  whenFree,
+} from "./windows-files.ts";
 import { assertWindowsPrivatePath } from "./windows-private-path.ts";
 import { isRecord, isUnknownArray, type InputRecord } from "./types.ts";
 
@@ -210,7 +216,7 @@ async function safePath(path: string): Promise<void> {
   for (const part of path.slice(current.length).split(sep).filter(Boolean)) {
     current = join(current, part);
     try {
-      if ((await lstat(current)).isSymbolicLink()) fail("LINEAR_AUTH_STORE_UNSAFE");
+      if ((await whenFree(() => lstat(current))).isSymbolicLink()) fail("LINEAR_AUTH_STORE_UNSAFE");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
@@ -850,7 +856,7 @@ export class ManagedConnection {
         );
       await safePath(resolve(path));
       try {
-        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const file = await openPlainFile(path);
         try {
           const info = await file.stat();
           if (!info.isFile() || info.size > 16384) fail("LINEAR_AUTH_CONFIG_INVALID");
@@ -894,7 +900,7 @@ export class ManagedConnection {
     await safePath(path);
     let file: FileHandle;
     try {
-      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      file = await openPlainFile(path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       fail("LINEAR_AUTH_STORE_UNSAFE");

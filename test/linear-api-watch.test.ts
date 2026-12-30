@@ -24,6 +24,7 @@ import {
 } from "#axi/api/watch.ts";
 import type { LinearApi } from "#axi/api/transport.ts";
 import { LinearMcpClient } from "#axi/mcp.ts";
+import { needsSockets } from "./fixtures/posix.ts";
 
 const PROJECT = "11111111-2222-4333-8444-555555555555";
 
@@ -180,22 +181,26 @@ async function broker(t: TestContext, socketPath: string, type: string) {
   return received;
 }
 
-void test("the broker delivery tells an accepted notice from one that was not", async (t) => {
-  const root = await directory(t);
-  const notice = { id: PROJECT, project: PROJECT, message: "Fixture notice" };
-  const accepting = path.join(root, "a.sock");
-  const refusing = path.join(root, "r.sock");
-  const received = await broker(t, accepting, "project-notice-ack");
-  await broker(t, refusing, "project-notice-refused");
+void test(
+  "the broker delivery tells an accepted notice from one that was not",
+  needsSockets,
+  async (t) => {
+    const root = await directory(t);
+    const notice = { id: PROJECT, project: PROJECT, message: "Fixture notice" };
+    const accepting = path.join(root, "a.sock");
+    const refusing = path.join(root, "r.sock");
+    const received = await broker(t, accepting, "project-notice-ack");
+    await broker(t, refusing, "project-notice-refused");
 
-  const deliver = (socket: string) => brokerDelivery({ PI_GITHUB_BROKER_SOCKET: socket })(notice);
-  assert.equal(await deliver(accepting), undefined);
-  assert.deepEqual(received, [{ type: "project-notice", ...notice }]);
-  assert.match((await deliver(refusing)) ?? "", /message is blank/);
-  assert.equal(typeof (await deliver(path.join(root, "missing.sock"))), "string");
-});
+    const deliver = (socket: string) => brokerDelivery({ PI_GITHUB_BROKER_SOCKET: socket })(notice);
+    assert.equal(await deliver(accepting), undefined);
+    assert.deepEqual(received, [{ type: "project-notice", ...notice }]);
+    assert.match((await deliver(refusing)) ?? "", /message is blank/);
+    assert.equal(typeof (await deliver(path.join(root, "missing.sock"))), "string");
+  },
+);
 
-void test("a normal run notifies the project bound to the repository", async (t) => {
+void test("a normal run notifies the project bound to the repository", needsSockets, async (t) => {
   const root = await directory(t);
   const repo = path.join(root, "repo");
   const agent = path.join(root, "agent");

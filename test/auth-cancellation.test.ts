@@ -9,10 +9,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NamedConnections } from "#axi/named-connections.ts";
+import { needsSignals } from "./fixtures/posix.ts";
 
 const packageRoot = dirname(fileURLToPath(import.meta.resolve("#axi-package")));
 
-void test("cancellation during login setup cleans up the reservation", async () => {
+void test("cancellation during login setup cleans up the reservation", needsSignals, async () => {
   const program = `
     import { managedAuthCommand } from './src/commands/managed-auth.ts';
     const connection = {
@@ -57,7 +58,7 @@ void test("cancellation during login setup cleans up the reservation", async () 
   }
 });
 
-void test("cancelling interactive login releases the reserved name", async () => {
+void test("cancelling interactive login releases the reserved name", needsSignals, async () => {
   const directory = await mkdtemp(join(tmpdir(), "linear-login-cancel-"));
   const socket = createServer();
   await new Promise<void>((resolve) => socket.listen(0, "127.0.0.1", resolve));

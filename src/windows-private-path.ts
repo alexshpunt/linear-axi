@@ -1,6 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Windows does not expose NTFS ACLs through Node's mode bits. Check the actual
 // security descriptors, including ancestors that could replace a private path.
@@ -114,9 +116,7 @@ function startWorker(): Worker {
   }
   return state;
 }
-/** Fail closed when Windows cannot establish private access to an existing path. */
-export async function assertWindowsPrivatePath(path: string): Promise<void> {
-  if (process.platform !== "win32") return;
+async function check(path: string): Promise<void> {
   const state = (worker ??= startWorker());
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -125,4 +125,32 @@ export async function assertWindowsPrivatePath(path: string): Promise<void> {
     state.pending.push({ resolve, reject, timer });
     state.child.stdin.write(Buffer.from(path, "utf8").toString("base64") + "\n");
   });
+}
+
+const CHECKS = 5;
+const RECHECK_MS = 40;
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+/**
+ * Fail closed when Windows cannot establish private access to an existing path. A path that another
+ * process replaces at this moment cannot be examined, so one refusal is not the final answer.
+ */
+export async function assertWindowsPrivatePath(path: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  for (let left = CHECKS - 1; ; left--) {
+    try {
+      return await check(path);
+    } catch (error) {
+      if (left === 0 || !(await exists(path))) throw error;
+      await delay(RECHECK_MS);
+    }
+  }
 }

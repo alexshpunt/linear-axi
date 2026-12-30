@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { assertSafePrivatePath } from "./managed-connection.ts";
-import { isWindowsBusy, replaceFile } from "./windows-files.ts";
+import { isWindowsBusy, openPlainFile, replaceFile, whenFree } from "./windows-files.ts";
 import { assertWindowsPrivatePath } from "./windows-private-path.ts";
 import { isConnectionFailure } from "./lib/connection-failure.ts";
 import { asRecord } from "./types.ts";
@@ -357,7 +357,7 @@ export class LinearPreflightCache {
   }
   private async removeEmptyDirectory(directory: string): Promise<void> {
     try {
-      await rmdir(directory);
+      await whenFree(() => rmdir(directory));
     } catch (error) {
       if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? ""))
         fail();
@@ -367,7 +367,7 @@ export class LinearPreflightCache {
     await this.safe(file);
     let handle: FileHandle;
     try {
-      handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      handle = await openPlainFile(file, constants.O_NONBLOCK);
     } catch (error) {
       if (missing(error)) return undefined;
       fail();
@@ -505,7 +505,7 @@ export class LinearPreflightCache {
   }
   private async releaseLock(directory: string, owner: string): Promise<void> {
     try {
-      await unlink(path.join(directory, owner));
+      await whenFree(() => unlink(path.join(directory, owner)));
     } catch (error) {
       if (missing(error)) return;
       fail();
@@ -516,10 +516,10 @@ export class LinearPreflightCache {
     await this.safe(directory);
     let names: string[];
     try {
-      const info = await lstat(directory);
+      const info = await whenFree(() => lstat(directory));
       if (!info.isDirectory() || (process.platform !== "win32" && info.mode & 0o077)) fail();
       await this.windowsPrivate(directory);
-      names = await readdir(directory);
+      names = await whenFree(() => readdir(directory));
     } catch (error) {
       if (missing(error)) return;
       // A live owner can release its lock while Windows ACL inspection is running.

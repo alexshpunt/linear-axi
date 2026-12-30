@@ -1,4 +1,5 @@
-import { readFile, rename, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readFile, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 const BUSY_CODES = ["EPERM", "EACCES", "EBUSY"];
@@ -13,17 +14,29 @@ export function isWindowsBusy(error: unknown): boolean {
   return BUSY_CODES.includes((error as NodeJS.ErrnoException).code ?? "");
 }
 
-/** Put a complete file in the place of another one, which other processes can read at this time. */
-export async function replaceFile(from: string, to: string): Promise<void> {
+/** Repeat an access to a file for a short time while Windows refuses it because of another process. */
+export async function whenFree<T>(access: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + BUSY_MS;
   for (;;) {
     try {
-      return await rename(from, to);
+      return await access();
     } catch (error) {
       if (!isWindowsBusy(error) || Date.now() >= deadline) throw error;
       await delay(RETRY_MS);
     }
   }
+}
+
+/** Put a complete file in the place of another one, which other processes can read at this time. */
+export async function replaceFile(from: string, to: string): Promise<void> {
+  await whenFree(() => rename(from, to));
+}
+
+/** Open a file for reading, but not through a symbolic link. Windows has no flag for this. */
+export async function openPlainFile(path: string, flags = 0): Promise<FileHandle> {
+  if (process.platform === "win32" && (await whenFree(() => lstat(path))).isSymbolicLink())
+    throw Object.assign(new Error("The path is a symbolic link"), { code: "ELOOP" });
+  return whenFree(() => open(path, constants.O_RDONLY | constants.O_NOFOLLOW | flags));
 }
 
 async function isAbandoned(lock: string): Promise<boolean> {

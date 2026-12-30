@@ -10,6 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { jsonRecord } from "./fixtures/json.ts";
+import { assertOwnerOnly } from "./fixtures/posix.ts";
 
 void test("remote client uses OAuth provider when no bearer token is configured", () => {
   const client = new LinearMcpClient({ url: "https://mcp.linear.app/mcp" });
@@ -61,7 +62,7 @@ void test("OAuth provider tightens permissions on existing token store", async (
   await chmod(storePath, 0o666);
   await provider.saveTokens({ access_token: "updated", token_type: "Bearer" });
 
-  assert.equal((await stat(storePath)).mode & 0o777, 0o600);
+  await assertOwnerOnly(storePath);
 });
 
 void test("tool error payloads bypass success-only schemas without weakening successful output validation", async (t) => {
