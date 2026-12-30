@@ -1,8 +1,8 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ManagedConnection } from "#axi/managed-connection.ts";
@@ -56,6 +56,29 @@ void test(
     }
   },
 );
+void test(
+  "Windows continues after a command that ended with its lock, and keeps the lock of a running one",
+  { skip: !windows },
+  async () => {
+    const directory = await mkdtemp(join(homedir(), "linear-windows-lock-"));
+    const file = join(directory, "connection.json");
+    const connection = new ManagedConnection({
+      env: { LINEAR_AXI_CONNECTION_FILE: file },
+      fetchImpl: async () => new Response(JSON.stringify({ data: { viewer } })),
+    });
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    try {
+      await writeFile(`${file}.lock`, String(ended));
+      await connection.importCredential({ type: "api-key", token: "fixture-secret" });
+      assert.equal((await connection.status()).state, "connected");
+      await writeFile(`${file}.lock`, String(process.pid));
+      await assert.rejects(connection.logout(), /LINEAR_AUTH_BUSY/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 void test("Windows can reopen a named connection", { skip: !windows }, async () => {
   const directory = await mkdtemp(join(homedir(), "linear-windows-named-"));
   const options = {

@@ -1,24 +1,30 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Windows does not expose NTFS ACLs through Node's mode bits. Check the actual
 // security descriptors, including ancestors that could replace a private path.
 const script = String.raw`
 $ErrorActionPreference = 'Stop'
+# A command of a module that is not loaded starts a search through all installed
+# modules, which takes more than 20 seconds on some computers. So only Import-Module
+# and Get-Acl are used here, and the rest is .NET.
+$PSModuleAutoLoadingPreference = 'None'
 # Load the Windows PowerShell module explicitly. A PowerShell 7 parent can pass
 # a PSModulePath that resolves Get-Acl to an incompatible Core-only module.
-Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1"
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544')
 try {
-  $trusted += (New-Object System.Security.Principal.NTAccount('NT SERVICE', 'TrustedInstaller')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+  $trusted += [System.Security.Principal.NTAccount]::new('NT SERVICE', 'TrustedInstaller').Translate([System.Security.Principal.SecurityIdentifier]).Value
 } catch {}
 function Test-PrivatePath([string]$p) {
 $leaf = $true
 while ($p) {
   $acl = Get-Acl -LiteralPath $p
-  $descriptor = New-Object System.Security.AccessControl.RawSecurityDescriptor($acl.GetSecurityDescriptorBinaryForm(), 0)
+  $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
   if ($null -eq $descriptor.DiscretionaryAcl -or
       -not ($descriptor.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)) { throw 'missing DACL' }
   foreach ($ace in $descriptor.DiscretionaryAcl) {
@@ -110,9 +116,7 @@ function startWorker(): Worker {
   }
   return state;
 }
-/** Fail closed when Windows cannot establish private access to an existing path. */
-export async function assertWindowsPrivatePath(path: string): Promise<void> {
-  if (process.platform !== "win32") return;
+async function check(path: string): Promise<void> {
   const state = (worker ??= startWorker());
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -121,4 +125,32 @@ export async function assertWindowsPrivatePath(path: string): Promise<void> {
     state.pending.push({ resolve, reject, timer });
     state.child.stdin.write(Buffer.from(path, "utf8").toString("base64") + "\n");
   });
+}
+
+const CHECKS = 5;
+const RECHECK_MS = 40;
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+/**
+ * Fail closed when Windows cannot establish private access to an existing path. A path that another
+ * process replaces at this moment cannot be examined, so one refusal is not the final answer.
+ */
+export async function assertWindowsPrivatePath(path: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  for (let left = CHECKS - 1; ; left--) {
+    try {
+      return await check(path);
+    } catch (error) {
+      if (left === 0 || !(await exists(path))) throw error;
+      await delay(RECHECK_MS);
+    }
+  }
 }

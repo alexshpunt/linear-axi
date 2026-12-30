@@ -1,6 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 const DEFAULT_MCP_URL = "https://mcp.linear.app/mcp";
 
@@ -73,7 +73,7 @@ export function extractLinearMcpUrl(text: string): string | null {
 export function collapseHome(path: string): string {
   const home = homedir();
   if (path === home) return "~";
-  if (path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`;
+  if (path.startsWith(`${home}${sep}`)) return `~${sep}${path.slice(home.length + 1)}`;
   return path;
 }
 

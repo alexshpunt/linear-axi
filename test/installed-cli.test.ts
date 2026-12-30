@@ -8,13 +8,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { jsonRecord } from "./fixtures/json.ts";
 import { ISSUE_ID, linearWorkspace, TEXT } from "./fixtures/linear-workspace.ts";
+import { windows } from "./fixtures/posix.ts";
 
 const execute = promisify(execFile);
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 
 void test(
   "the installed command works in a shell without Pi and without a checkout",
-  { timeout: 240_000 },
+  { timeout: 240_000, skip: windows && "the test needs a Unix shell" },
   async (t) => {
     const { root, env, run, find } = await linearWorkspace(t);
     const packed = await execute("npm", ["pack", "--json", "--pack-destination", root], {

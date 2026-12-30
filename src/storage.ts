@@ -1,9 +1,10 @@
 import { asRecord, asArrayOfUnknown, isUnknownArray, type InputRecord } from "./types.ts";
 import { isConnectionFailure } from "./lib/connection-failure.ts";
 import { constants } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { openPlainFile } from "./windows-files.ts";
 import { authorizationHeader, type NativeTokenProvider } from "./app-token.ts";
 import {
   LinearRateLimitError,
@@ -263,10 +264,7 @@ export class LinearStorageClient implements StorageClient {
       (!input.title.trim() || input.title.length > 1000 || /\p{Cc}/u.test(input.title))
     )
       throw new StorageFailure("LINEAR_INVALID_TITLE");
-    const handle = await open(
-      path.resolve(input.cwd, input.file),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const handle = await openPlainFile(path.resolve(input.cwd, input.file), constants.O_NONBLOCK);
     let bytes: Uint8Array;
     try {
       const before = await handle.stat();

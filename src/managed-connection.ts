@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants, unlinkSync } from "node:fs";
-import { lstat, mkdir, open, rename, rm, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, rm, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import {
@@ -15,6 +15,13 @@ import type { McpOAuthSession } from "./managed-mcp-oauth.ts";
 import { resourceOperationFailure } from "./lib/resource-failure.ts";
 import { LinearAppTokenProvider, appRenewalScopes } from "./app-token.ts";
 import type { AppRenewalBinding } from "./app-token.ts";
+import {
+  isWindowsBusy,
+  openPlainFile,
+  removeAbandonedLock,
+  replaceFile,
+  whenFree,
+} from "./windows-files.ts";
 import { assertWindowsPrivatePath } from "./windows-private-path.ts";
 import { isRecord, isUnknownArray, type InputRecord } from "./types.ts";
 
@@ -209,7 +216,7 @@ async function safePath(path: string): Promise<void> {
   for (const part of path.slice(current.length).split(sep).filter(Boolean)) {
     current = join(current, part);
     try {
-      if ((await lstat(current)).isSymbolicLink()) fail("LINEAR_AUTH_STORE_UNSAFE");
+      if ((await whenFree(() => lstat(current))).isSymbolicLink()) fail("LINEAR_AUTH_STORE_UNSAFE");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
@@ -849,7 +856,7 @@ export class ManagedConnection {
         );
       await safePath(resolve(path));
       try {
-        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const file = await openPlainFile(path);
         try {
           const info = await file.stat();
           if (!info.isFile() || info.size > 16384) fail("LINEAR_AUTH_CONFIG_INVALID");
@@ -893,7 +900,7 @@ export class ManagedConnection {
     await safePath(path);
     let file: FileHandle;
     try {
-      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      file = await openPlainFile(path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       fail("LINEAR_AUTH_STORE_UNSAFE");
@@ -1017,7 +1024,7 @@ export class ManagedConnection {
         await file.close();
       }
       await safePath(path);
-      await rename(temporary, path);
+      await replaceFile(temporary, path);
       if (process.platform !== "win32") {
         const directory = await open(dirname(path), constants.O_RDONLY);
         try {
@@ -1042,8 +1049,10 @@ export class ManagedConnection {
       try {
         lock = await open(path, "wx", 0o600);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") fail("LINEAR_AUTH_STORE_UNSAFE");
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !isWindowsBusy(error))
+          fail("LINEAR_AUTH_STORE_UNSAFE");
         if (Date.now() >= until) fail("LINEAR_AUTH_BUSY");
+        await removeAbandonedLock(path);
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     }
@@ -1063,6 +1072,7 @@ export class ManagedConnection {
     process.once("exit", cleanup);
     process.once("SIGTERM", terminate);
     try {
+      if (process.platform === "win32") await lock.writeFile(String(process.pid));
       return await operation();
     } finally {
       process.removeListener("exit", cleanup);

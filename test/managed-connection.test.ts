@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { ManagedConnection } from "#axi/managed-connection.ts";
+import { assertOwnerOnly, windows } from "./fixtures/posix.ts";
 
 const viewer = {
   id: "user-a",
@@ -54,7 +55,8 @@ clearInterval(keepAlive);`;
     const exited = once(child, "exit");
     child.kill("SIGTERM");
     await exited;
-    await assert.rejects(stat(env.LINEAR_AXI_CONNECTION_FILE + ".lock"), /ENOENT/);
+    // On Windows the lock stays, and the next command removes it.
+    if (!windows) await assert.rejects(stat(env.LINEAR_AXI_CONNECTION_FILE + ".lock"), /ENOENT/);
     const reopened = new ManagedConnection({ env });
     assert.equal((await reopened.status()).state, "signed-out");
     assert.equal((await reopened.logout()).state, "signed-out");
@@ -96,7 +98,7 @@ void test("local logout blocks every ambient credential and imported keys keep t
     assert.equal(await f.connection.authorization(), "fixture-private-key");
     assert.equal(headers[0], "fixture-private-key");
     assert.equal(JSON.stringify(signedIn).includes("fixture-private-key"), false);
-    assert.equal((await stat(f.env.LINEAR_AXI_CONNECTION_FILE)).mode & 0o777, 0o600);
+    await assertOwnerOnly(f.env.LINEAR_AXI_CONNECTION_FILE);
     await f.connection.logout();
     const reopened = new ManagedConnection({ env: f.env });
     assert.equal((await reopened.status()).state, "signed-out");

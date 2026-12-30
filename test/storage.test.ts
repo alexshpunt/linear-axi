@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { LinearStorageClient, MAX_ASSET_BYTES, privateAssetUrl } from "#axi/storage.ts";
 import { fixtureRequestUrl, fixtureString } from "./fixtures/http.ts";
@@ -10,6 +11,7 @@ import { jsonRecord } from "./fixtures/json.ts";
 import { fixtureGraphqlRequest } from "./fixtures/graphql-request.ts";
 import { LinearPreflightCache } from "#axi/preflight-cache.ts";
 import { LinearRateLimitError, rateLimitInfoFromError } from "#axi/rate-limit.ts";
+import { windows } from "./fixtures/posix.ts";
 
 const asset = "https://uploads.linear.app/workspace/asset/proof.zip";
 const signed = "https://storage.example.org/upload?signature=private-signature";
@@ -17,7 +19,10 @@ const bytes = Buffer.from([0x50, 0x4b, 3, 4, 0, 255, 0, 13, 10]);
 const sha256 = createHash("sha256").update(bytes).digest("hex");
 async function fixture(execute: (cwd: string) => Promise<void>) {
   await mkdir(".tmp", { recursive: true });
-  const cwd = await mkdtemp(path.resolve(".tmp/storage-"));
+  // On Windows other users can change the files of a folder outside of the profile.
+  const cwd = await mkdtemp(
+    windows ? path.join(tmpdir(), "storage-") : path.resolve(".tmp/storage-"),
+  );
   try {
     await writeFile(path.join(cwd, "proof.zip"), bytes);
     await execute(cwd);

@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { fixtureRequestUrl, fixtureFormBody, fixtureString } from "./fixtures/http.ts";
 import { jsonRecord } from "./fixtures/json.ts";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { NamedConnections } from "#axi/named-connections.ts";
 import { ManagedConnection } from "#axi/managed-connection.ts";
+import { assertOwnerOnly } from "./fixtures/posix.ts";
 
 const who = {
   id: "user",
@@ -247,7 +248,7 @@ void test("the current single credential migrates once to a private named defaul
     assert.equal(right.connections[0]?.connectionId, left.connections[0]?.connectionId);
     assert.equal(left.defaultConnectionId, left.connections[0]?.connectionId);
     assert.equal(await f.manager.authorization(), "legacy-key");
-    assert.equal((await stat(f.manager.catalogPath)).mode & 0o777, 0o600);
+    await assertOwnerOnly(f.manager.catalogPath);
     assert.equal(JSON.stringify(left).includes("legacy-key"), false);
   } finally {
     await f.cleanup();

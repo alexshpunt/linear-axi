@@ -6,11 +6,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { jsonRecord } from "./fixtures/json.ts";
+import { windows } from "./fixtures/posix.ts";
 
 const workerPath = fileURLToPath(import.meta.resolve("#axi/worker.ts"));
 
@@ -23,7 +24,7 @@ async function startWorker(
   if (!endpoint) {
     const directory = await mkdtemp(join(tmpdir(), "linear-axi-socket-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
-    endpoint = join(directory, "worker.sock");
+    endpoint = windows ? `\\\\.\\pipe\\${basename(directory)}` : join(directory, "worker.sock");
   }
   const child = spawn(
     process.execPath,
