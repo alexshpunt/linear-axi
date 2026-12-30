@@ -6,19 +6,23 @@ import { createInterface } from "node:readline";
 // security descriptors, including ancestors that could replace a private path.
 const script = String.raw`
 $ErrorActionPreference = 'Stop'
+# A command of a module that is not loaded starts a search through all installed
+# modules, which takes more than 20 seconds on some computers. So only Import-Module
+# and Get-Acl are used here, and the rest is .NET.
+$PSModuleAutoLoadingPreference = 'None'
 # Load the Windows PowerShell module explicitly. A PowerShell 7 parent can pass
 # a PSModulePath that resolves Get-Acl to an incompatible Core-only module.
-Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1"
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544')
 try {
-  $trusted += (New-Object System.Security.Principal.NTAccount('NT SERVICE', 'TrustedInstaller')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+  $trusted += [System.Security.Principal.NTAccount]::new('NT SERVICE', 'TrustedInstaller').Translate([System.Security.Principal.SecurityIdentifier]).Value
 } catch {}
 function Test-PrivatePath([string]$p) {
 $leaf = $true
 while ($p) {
   $acl = Get-Acl -LiteralPath $p
-  $descriptor = New-Object System.Security.AccessControl.RawSecurityDescriptor($acl.GetSecurityDescriptorBinaryForm(), 0)
+  $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
   if ($null -eq $descriptor.DiscretionaryAcl -or
       -not ($descriptor.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)) { throw 'missing DACL' }
   foreach ($ace in $descriptor.DiscretionaryAcl) {
@@ -63,29 +67,20 @@ type Pending = { resolve: () => void; reject: (error: Error) => void; timer: Nod
 type Worker = { child: ChildProcessWithoutNullStreams; pending: Pending[]; failed: boolean };
 let worker: Worker | undefined;
 
-/**
- * PowerShell examines all modules in its module path to find a command. With many installed modules
- * this takes 20 seconds and more, so it gets only the folder with its own modules.
- */
-function modulesOnlyFrom(folder: string): NodeJS.ProcessEnv {
-  const others = Object.entries(process.env).filter(([name]) => !/^PSModulePath$/iu.test(name));
-  return { ...Object.fromEntries(others), PSModulePath: folder };
-}
-
 function startWorker(): Worker {
-  const home = join(
+  const powershell = join(
     process.env.SystemRoot ?? "C:\\Windows",
     "System32",
     "WindowsPowerShell",
     "v1.0",
+    "powershell.exe",
   );
   const child = spawn(
-    join(home, "powershell.exe"),
+    powershell,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
     {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
-      env: modulesOnlyFrom(join(home, "Modules")),
     },
   );
   const state: Worker = { child, pending: [], failed: false };
