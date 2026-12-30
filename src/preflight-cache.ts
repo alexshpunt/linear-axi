@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { assertSafePrivatePath } from "./managed-connection.ts";
+import { isWindowsBusy, replaceFile } from "./windows-files.ts";
 import { assertWindowsPrivatePath } from "./windows-private-path.ts";
 import { isConnectionFailure } from "./lib/connection-failure.ts";
 import { asRecord } from "./types.ts";
@@ -421,7 +422,7 @@ export class LinearPreflightCache {
         await handle.close();
       }
       await this.safe(file);
-      await rename(temporary, file);
+      await replaceFile(temporary, file);
     } finally {
       await rm(temporary, { force: true });
     }
@@ -488,11 +489,7 @@ export class LinearPreflightCache {
           const code = (error as NodeJS.ErrnoException).code;
           // Windows reports EPERM when the destination is an existing non-empty directory.
           // The reaper validates the lock before waiting or removing a dead owner.
-          if (
-            !["EEXIST", "ENOTEMPTY"].includes(code ?? "") &&
-            !(process.platform === "win32" && code === "EPERM")
-          )
-            fail();
+          if (!["EEXIST", "ENOTEMPTY"].includes(code ?? "") && !isWindowsBusy(error)) fail();
         }
         await this.reapDeadLock(lock);
         if (Date.now() - started >= 30_000) fail("LINEAR_PREFLIGHT_CACHE_BUSY");
