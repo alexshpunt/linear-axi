@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixtureFormBody, fixtureString } from "./fixtures/http.ts";
-import { mkdtemp, stat, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { LinearAppTokenProvider } from "#axi/app-token.ts";
