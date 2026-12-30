@@ -63,20 +63,29 @@ type Pending = { resolve: () => void; reject: (error: Error) => void; timer: Nod
 type Worker = { child: ChildProcessWithoutNullStreams; pending: Pending[]; failed: boolean };
 let worker: Worker | undefined;
 
+/**
+ * PowerShell examines all modules in its module path to find a command. With many installed modules
+ * this takes 20 seconds and more, so it gets only the folder with its own modules.
+ */
+function modulesOnlyFrom(folder: string): NodeJS.ProcessEnv {
+  const others = Object.entries(process.env).filter(([name]) => !/^PSModulePath$/iu.test(name));
+  return { ...Object.fromEntries(others), PSModulePath: folder };
+}
+
 function startWorker(): Worker {
-  const powershell = join(
+  const home = join(
     process.env.SystemRoot ?? "C:\\Windows",
     "System32",
     "WindowsPowerShell",
     "v1.0",
-    "powershell.exe",
   );
   const child = spawn(
-    powershell,
+    join(home, "powershell.exe"),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
     {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
+      env: modulesOnlyFrom(join(home, "Modules")),
     },
   );
   const state: Worker = { child, pending: [], failed: false };

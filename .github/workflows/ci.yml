@@ -27,7 +27,7 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: node --test --test-timeout=60000 "test/*.test.ts"
 
   release:
     if: github.ref_type == 'tag'
