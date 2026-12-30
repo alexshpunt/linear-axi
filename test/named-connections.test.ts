@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { fixtureRequestUrl, fixtureFormBody, fixtureString } from "./fixtures/http.ts";
 import { jsonRecord } from "./fixtures/json.ts";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { NamedConnections } from "#axi/named-connections.ts";
