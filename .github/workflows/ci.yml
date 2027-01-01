@@ -44,8 +44,8 @@ jobs:
       - run: npm ci
       - run: test "${GITHUB_REF_NAME}" = "v$(node -p 'require("./package.json").version')"
       - run: mv "$(npm pack | tail -n 1)" linear-axi.tgz
-      # The package for Circus, see scripts/hc-names.ts.
-      - run: mv "$(HC_NAMES=1 npm pack | tail -n 1)" hc-linear.tgz
-      - run: gh release create "${GITHUB_REF_NAME}" linear-axi.tgz hc-linear.tgz --verify-tag --generate-notes
+      # The package for Circus, see scripts/circus-names.ts.
+      - run: mv "$(CIRCUS_NAMES=1 npm pack | tail -n 1)" circus-linear.tgz
+      - run: gh release create "${GITHUB_REF_NAME}" linear-axi.tgz circus-linear.tgz --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
