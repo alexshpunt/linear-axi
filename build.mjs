@@ -13,7 +13,7 @@ const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf
 const COMPLETE = {
   external: ["#axi-package"],
   banner: {
-    js: 'import{createRequire as __cr}from"node:module";const require=__cr(import.meta.url);process.argv[1]="hc linear";',
+    js: 'import{createRequire as __cr}from"node:module";const require=__cr(import.meta.url);process.argv[1]="circus linear";',
   },
 };
 const scratch = await mkdtemp(path.join(root, ".tmp-axi-build-"));
@@ -35,7 +35,7 @@ try {
     platform: "node",
     format: "esm",
     target: "node24",
-    ...(process.env.HC_NAMES === "1"
+    ...(process.env.CIRCUS_NAMES === "1"
       ? COMPLETE
       : { external: ["#axi-package", ...Object.keys(manifest.dependencies)] }),
   });

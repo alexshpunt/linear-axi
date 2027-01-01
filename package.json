@@ -1,6 +1,6 @@
 {
   "name": "@alexshpunt/linear-axi",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "private": true,
   "description": "Linear from the command line, for coding agents",
   "keywords": [
@@ -40,7 +40,7 @@
     "#axi-package": "./package.json"
   },
   "scripts": {
-    "build": "node build.mjs && node scripts/hc-names.ts",
+    "build": "node build.mjs && node scripts/circus-names.ts",
     "build:skill": "node scripts/build-skill.ts",
     "demo": "npm run build && PATH=\"$PWD/bin:$PATH\" vhs docs/demo.tape",
     "format": "oxfmt .",
