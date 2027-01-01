@@ -515,16 +515,19 @@ export class LinearPreflightCache {
   private async reapDeadLock(directory: string): Promise<void> {
     await this.safe(directory);
     let names: string[];
+    let inspected: bigint | undefined;
     try {
-      const info = await whenFree(() => lstat(directory));
-      if (!info.isDirectory() || (process.platform !== "win32" && info.mode & 0o077)) fail();
+      const info = await whenFree(() => lstat(directory, { bigint: true }));
+      inspected = info.ino;
+      if (!info.isDirectory() || (process.platform !== "win32" && info.mode & 0o077n)) fail();
       await this.windowsPrivate(directory);
       names = await whenFree(() => readdir(directory));
     } catch (error) {
       if (missing(error)) return;
-      // A live owner can release its lock while Windows ACL inspection is running.
+      // A live owner can release its lock while Windows ACL inspection is running, and the next one can take it.
       try {
-        await lstat(directory);
+        const { ino } = await whenFree(() => lstat(directory, { bigint: true }));
+        if (ino !== inspected) return;
       } catch (recheck) {
         if (missing(recheck)) return;
       }
